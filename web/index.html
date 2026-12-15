@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skydive</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Skydive">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#EEF1FB" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#060913" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<!-- The cloud and its pointer, drawn once and reused at every size. -->
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <radialGradient id="cloud-fill" gradientUnits="userSpaceOnUse" cx="100" cy="102" r="92">
+      <stop offset="0" stop-color="#2B6BEB"/><stop offset=".42" stop-color="#3D9FF7"/>
+      <stop offset=".78" stop-color="#8EDDFC"/><stop offset="1" stop-color="#DDF6FF"/>
+    </radialGradient>
+    <radialGradient id="cloud-core" gradientUnits="userSpaceOnUse" cx="114" cy="130" r="44">
+      <stop offset="0" stop-color="#5A4BEA" stop-opacity=".8"/><stop offset="1" stop-color="#5A4BEA" stop-opacity="0"/>
+    </radialGradient>
+    <symbol id="cloud" viewBox="0 0 200 200">
+      <g fill="url(#cloud-fill)">
+        <circle cx="100" cy="100" r="50"/><circle cx="100" cy="56" r="33"/><circle cx="134.4" cy="72.6" r="33"/>
+        <circle cx="142.9" cy="109.8" r="33"/><circle cx="119.1" cy="139.6" r="33"/><circle cx="80.9" cy="139.6" r="33"/>
+        <circle cx="57.1" cy="109.8" r="33"/><circle cx="65.6" cy="72.6" r="33"/>
+      </g>
+      <circle cx="114" cy="130" r="44" fill="url(#cloud-core)"/>
+    </symbol>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="11"/></filter>
+    <symbol id="pointer" viewBox="0 0 200 200">
+      <path d="M80 77 131 96 98 132Z" fill="#0A2540" stroke="#0A2540" stroke-width="11" stroke-linejoin="round"/>
+    </symbol>
+    <!-- The pointer alone, cropped tight: it carries each reply the way it does on the Mac. -->
+    <symbol id="tip" viewBox="70 67 72 76">
+      <path d="M80 77 131 96 98 132Z" fill="currentColor" stroke="currentColor" stroke-width="11" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div id="app">
+  <div id="glow" aria-hidden="true"></div>
+
+  <header>
+    <svg class="mark" viewBox="0 0 200 200" aria-hidden="true"><use href="#cloud"/><use href="#pointer"/></svg>
+    <h1>Skydive</h1>
+    <p id="status" data-tone="off">未连接</p>
+    <button id="gear" type="button" aria-label="设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>
+    </button>
+  </header>
+
+  <main id="thread" aria-live="polite"></main>
+
+  <section id="empty" hidden>
+    <svg class="hero" viewBox="0 0 200 200" aria-hidden="true"><use href="#cloud" y="12" filter="url(#soft)" opacity=".5"/><use href="#cloud"/><use class="hero-pointer" href="#pointer"/></svg>
+    <p>告诉 Skydive 要在 Mac 上做什么</p>
+    <div id="starters">
+      <button type="button">现在 Mac 上开着哪些应用？</button>
+      <button type="button">打开备忘录，新建一条：买牛奶</button>
+      <button type="button">把音量调到 30%</button>
+    </div>
+  </section>
+
+  <section id="pair" hidden>
+    <svg class="hero" viewBox="0 0 200 200" aria-hidden="true"><use href="#cloud" y="12" filter="url(#soft)" opacity=".5"/><use href="#cloud"/><use href="#pointer"/></svg>
+    <h2>这台手机还没配对</h2>
+    <p>在 Mac 上运行 <code>./p2s pair</code>，输入它显示的 6 位配对码。</p>
+    <form id="pair-form">
+      <input id="pair-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="配对码">
+      <button type="submit">配对</button>
+    </form>
+    <p id="pair-error" hidden>配对码不对，或已过期。在 Mac 上重新运行 ./p2s pair。</p>
+  </section>
+
+  <footer>
+    <button id="latest" type="button" aria-label="回到最新" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5.5 12.5 12 19l6.5-6.5"/></svg>
+    </button>
+    <p id="notice" hidden></p>
+    <div id="prompts" hidden></div>
+    <form id="composer">
+      <textarea id="input" rows="1" placeholder="操控电脑" aria-label="发给 Skydive 的消息" enterkeyhint="send" autocomplete="off"></textarea>
+      <button id="action" type="submit" aria-label="发送" disabled>
+        <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+        <svg class="icon-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg>
+      </button>
+    </form>
+  </footer>
+</div>
+
+<div id="sheet" hidden>
+  <div id="sheet-shade"></div>
+  <section id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <header>
+      <h2 id="sheet-title">设置</h2>
+      <button id="sheet-close" type="button">完成</button>
+    </header>
+    <div class="rows">
+      <label class="row" id="notify-row" hidden><span>任务完成时通知我</span><input type="checkbox" id="notify"></label>
+      <label class="row"><span>完成后回传截图</span><input type="checkbox" data-setting="view"></label>
+      <label class="row"><span>让 Skydive 用文字答复</span><input type="checkbox" data-setting="hint"></label>
+      <label class="row"><span>保持 Mac 唤醒</span><input type="checkbox" data-setting="awake"></label>
+      <label class="row"><span>暂停远程操控</span><input type="checkbox" data-setting="paused"></label>
+    </div>
+    <div class="rows">
+      <button class="row" id="clear" type="button" data-label="清空聊天记录" data-confirm="再点一次，清空全部记录">清空聊天记录</button>
+      <button class="row danger" id="disconnect" type="button" data-label="断开连接" data-confirm="再点一次，所有手机都要重新配对">断开连接</button>
+    </div>
+    <p id="sheet-foot"></p>
+  </section>
+</div>
+
+<div id="viewer" hidden>
+  <div id="viewer-scroll"><img id="viewer-img" alt="Mac 屏幕"></div>
+  <button id="viewer-close" type="button">关闭</button>
+</div>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

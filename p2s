@@ -1,0 +1,3 @@
+#!/bin/zsh
+# Mac-side controls for Phone2Skydive. Run ./p2s help for the list.
+exec bun "$(dirname "$0")/host/cli.ts" "$@"
