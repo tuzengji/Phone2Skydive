@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dir, "..");
 const DATA = process.env.P2S_DATA ?? join(homedir(), "Library/Application Support/Phone2Skydive");
 const PORT = Number(process.env.P2S_PORT ?? 8765);
+const SKYCTL = process.env.P2S_SKYCTL ?? join(ROOT, "bin/skyctl");
 const tokenFile = join(DATA, "token"), configFile = join(DATA, "config.json");
 const [command = "status", ...rest] = process.argv.slice(2);
 
@@ -37,7 +38,10 @@ async function change(patch: Record<string, unknown>) {
 const script = (name: string, ...args: string[]) => process.exit(Bun.spawnSync([join(ROOT, "scripts", name), ...args], { stdout: "inherit", stderr: "inherit" }).exitCode ?? 1);
 const agent = (...args: string[]) => Bun.spawnSync([join(ROOT, "scripts/agent.sh"), ...args], { stdout: "inherit", stderr: "inherit" });
 const onOff = (value: boolean) => (value ? "开" : "关");
+const INSTALL = `./p2s install --lan                        同一 Wi-Fi 直连，不需要服务器
+./p2s install --public-url https://域名    经你自己的服务器中转，任何网络可用`;
 const NAMES: Record<string, string> = { view: "view", hint: "hint", awake: "awake", paused: "paused" };
+const LINKS: Record<string, string> = { lan: "同一 Wi-Fi 直连", relay: "经服务器中转", local: "仅本机（手机连不上）" };
 
 switch (command) {
   case "status": {
@@ -45,7 +49,9 @@ switch (command) {
     const s = await api("/api/status");
     if (!s) { console.log("服务没有运行。./p2s start 启动。"); break; }
     const state = !s.sky.online ? `不可用（${s.sky.reason}）` : s.sky.locked ? "Mac 已锁屏" : s.working || s.sky.state !== "idle" ? "执行中" : "空闲";
+    console.log(`连接方式      ${LINKS[s.link]}`);
     console.log(`地址          ${s.url}`);
+    for (const url of s.also) console.log(`备用地址      ${url}`);
     console.log(`Skydive       ${state}`);
     console.log(`在线手机      ${s.phones}`);
     console.log(`接收通知      ${s.notified} 台`);
@@ -59,11 +65,17 @@ switch (command) {
   case "pair": {
     const result = await api("/api/pair-code", {});
     if (!result?.ok) { console.log("服务没有运行。./p2s start 启动后再配对。"); process.exit(1); }
+    if (result.link === "local") { console.log("服务只对这台 Mac 开放，手机连不上。先选一种连接方式：\n" + INSTALL); process.exit(1); }
     const png = join(DATA, "pair.png");
-    Bun.spawnSync([join(ROOT, "bin/skyctl"), "qr", result.url, png]);
-    Bun.spawn(["open", png]);
-    console.log(`新手机：用相机扫弹出的二维码，在 Safari 里“添加到主屏幕”。`);
-    console.log(`已在主屏幕上的手机：输入配对码 ${result.code}（5 分钟内有效，只能用一次）。`);
+    const drawn = existsSync(SKYCTL) && Bun.spawnSync([SKYCTL, "qr", result.url, png]).exitCode === 0;
+    if (drawn && process.stdout.isTTY) Bun.spawn(["open", png]);
+    console.log("二维码和配对码都在 5 分钟内有效，各能用一次。");
+    console.log(drawn ? "新手机：用相机扫弹出的二维码，在 Safari 里“添加到主屏幕”。" : `新手机：在 Safari 里打开 ${result.url} ，再“添加到主屏幕”。`);
+    console.log(`已在主屏幕上的手机：输入配对码 ${result.code}。`);
+    if (result.link === "lan") {
+      console.log("手机要和这台 Mac 连着同一个 Wi-Fi。");
+      if (result.also.length) console.log(`扫码后打不开：在 Safari 里输入 ${result.also.join(" 或 ")} ，再输入配对码。`);
+    }
     break;
   }
   case "disconnect": {
@@ -94,7 +106,14 @@ switch (command) {
     console.log((await api("/api/clear", {}))?.ok ? "聊天记录已清空。" : "服务没有运行，没有清空。");
     break;
   case "start": case "stop": case "restart": case "logs": agent(command); break;
-  case "install": case "tunnel": case "uninstall": script("agent.sh", command, ...rest); break;
+  case "install": {
+    const lan = rest.includes("--lan"), url = rest[rest.indexOf("--public-url") + 1];
+    const relay = rest.includes("--public-url") && /^https:\/\/[^/]+\/?$/.test(url ?? "");
+    if (lan === relay) { console.log(`选一种连接方式：\n${INSTALL}`); process.exit(1); }
+    script("agent.sh", command, ...rest);
+    break;
+  }
+  case "tunnel": case "uninstall": script("agent.sh", command, ...rest); break;
   case "relay": script("relay.sh", ...rest); break;
   default:
     console.log(`./p2s status                查看服务、Skydive 和当前设置
@@ -108,7 +127,9 @@ switch (command) {
 ./p2s clear                 清空聊天记录
 ./p2s start | stop | restart | logs
 
-./p2s install [--lan | --public-url URL]   装成后台服务，登录后自动启动
+装成后台服务，登录后自动启动。两种连接方式选一种：
+${INSTALL}
+
 ./p2s relay DOMAIN SSH_HOST [PORT]         在自己的服务器上配好 HTTPS 入口
 ./p2s tunnel SSH_HOST [PORT]               保持 Mac 到服务器的隧道
 ./p2s uninstall                            卸载后台服务`);

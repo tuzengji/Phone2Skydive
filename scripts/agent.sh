@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Keep Phone2Skydive running: start at login, restart on exit. Reached through ./p2s.
-#   scripts/agent.sh install [host flags...]        e.g. --lan, --public-url https://sky.example.com
+#   scripts/agent.sh install --lan                  phones on the same Wi-Fi connect directly
+#   scripts/agent.sh install --public-url URL       phones connect through your relay
 #   scripts/agent.sh tunnel SSH_HOST [REMOTE_PORT]  hold the reverse tunnel to the relay
 #   scripts/agent.sh start | stop | restart | uninstall | status | logs
 set -e
@@ -63,7 +64,17 @@ XML
     codesign --force --sign - --identifier "$HOST" "$APP" 2>/dev/null
     echo "built $APP: allow it under Privacy & Security > Accessibility and > Screen & System Audio Recording"
   fi
+  "$ROOT/run.sh" --build  # here rather than in the background, so the service is up when this returns
+  if [[ " $* " == *" --lan "* && -f "$AGENTS/$TUNNEL.plist" ]]; then
+    # Same Wi-Fi mode has no relay. A tunnel left over from relay mode would keep the
+    # public address pointing at this Mac.
+    launchctl bootout "$DOMAIN/$TUNNEL" 2>/dev/null || true
+    rm -f "$AGENTS/$TUNNEL.plist"
+    echo "removed $TUNNEL"
+  fi
   agent $HOST "$APP/Contents/MacOS/Phone2Skydive" "$ROOT/run.sh" --awake "$@"
+  for _ in {1..50}; do nc -z 127.0.0.1 ${P2S_PORT:-8765} 2>/dev/null && break; sleep 0.2; done
+  nc -z 127.0.0.1 ${P2S_PORT:-8765} 2>/dev/null && echo "running. next: ./p2s pair" || echo "not answering yet: ./p2s logs"
   ;;
 tunnel)
   agent $TUNNEL "$ROOT/scripts/tunnel.sh" "${2:?usage: $0 tunnel SSH_HOST [REMOTE_PORT]}" "${3:-18765}"
@@ -82,7 +93,7 @@ status)
   ;;
 start)
   for label in $HOST $TUNNEL; do
-    [[ -f "$AGENTS/$label.plist" ]] && launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist" 2>/dev/null
+    [[ -f "$AGENTS/$label.plist" ]] && launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist" 2>/dev/null || true  # already running is fine
   done
   "$0" status
   ;;

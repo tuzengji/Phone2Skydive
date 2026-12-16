@@ -5,14 +5,16 @@
 // then each finished task also brings one screenshot. Never video.
 // Everything Skydive-specific lives in skyctl; this file only relays.
 import { Database } from "bun:sqlite";
-import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir, networkInterfaces } from "node:os";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
+import { addresses, localName, nearby } from "./net";
+import { pairingDesk, same } from "./pairing";
 import { loadVapid, push, type Subscription, type Vapid } from "./push";
 
 const ROOT = resolve(import.meta.dir, "..");
-const SKYCTL = join(ROOT, "bin/skyctl");
+const SKYCTL = process.env.P2S_SKYCTL ?? join(ROOT, "bin/skyctl");
 const WEB = join(ROOT, "web");
 const DATA = process.env.P2S_DATA ?? join(homedir(), "Library/Application Support/Phone2Skydive");
 const SHOTS = join(DATA, "shots");
@@ -25,8 +27,20 @@ const option = (name: string) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 
+// Two ways for a phone to reach this Mac.
+//   lan    straight over the Wi-Fi both are on: plain HTTP, no other machine involved.
+//          The host listens on every interface and answers only its own networks.
+//   relay  through an HTTPS server of your own that reaches back here down an SSH
+//          tunnel. The host listens on this Mac alone; the tunnel is the only way in.
+// With neither flag only this Mac can open the page, which is enough to develop on.
+const PUBLIC_URL = option("--public-url")?.replace(/\/$/, "");
+if (flag("--lan") && PUBLIC_URL) {
+  console.error("--lan 和 --public-url 是两种连接方式，只能选一种。");
+  process.exit(1);
+}
+const LINK = flag("--lan") ? "lan" : PUBLIC_URL ? "relay" : "local";
 const PORT = Number(option("--port") ?? process.env.P2S_PORT ?? 8765);
-const HOST = option("--host") ?? (flag("--lan") ? "0.0.0.0" : "127.0.0.1");
+const HOST = option("--host") ?? (LINK === "lan" ? "::" : "127.0.0.1"); // "::" takes IPv4 as well
 
 // ---------- settings ----------
 
@@ -81,11 +95,7 @@ function writeToken() {
 }
 let TOKEN = !existsSync(tokenFile) || flag("--new-token") ? writeToken() : readFileSync(tokenFile, "utf8").trim();
 
-function matches(candidate: string | null | undefined) {
-  if (!candidate) return false;
-  const a = Buffer.from(candidate), b = Buffer.from(TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const matches = (candidate: string | null | undefined) => !!candidate && same(candidate, TOKEN);
 // Over HTTPS the cookie is "__Host-p2s": browsers refuse to let any other host, a
 // sibling subdomain included, set or overwrite a cookie with that prefix.
 function cookies(req: Request) {
@@ -96,31 +106,32 @@ function authed(req: Request, url: URL) {
   const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   return cookies(req).some(matches) || matches(bearer) || matches(url.searchParams.get("k"));
 }
+// Only the relay's word is taken for what the phone actually asked for; on the local
+// network anyone could claim to be one.
+const relayed = (req: Request, name: string) => (LINK === "relay" ? req.headers.get(name) : null);
 function cookieHeader(req: Request, url: URL, value: string, maxAge: number) {
-  const secure = url.protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
+  const secure = url.protocol === "https:" || relayed(req, "x-forwarded-proto") === "https";
   return `${secure ? "__Host-p2s" : "p2s"}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
 }
 
-// A phone that is already on the Home Screen cannot scan its way back in: its start
-// address is fixed. `./p2s pair` therefore also shows a six-digit code the phone can
-// type. The code works once, for five minutes, and dies after five wrong guesses.
-let pairing: { code: string; expires: number; misses: number } | null = null;
-function newPairingCode() {
-  pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, "0"), expires: Date.now() + 5 * 60_000, misses: 0 };
-  return pairing.code;
+// A new phone scans the QR code, which carries a ticket. A phone already on the Home
+// Screen cannot scan its way back in, because its start address is fixed, so it types
+// the six-digit code instead. See pairing.ts for how long each lasts.
+const desk = pairingDesk();
+const qrFile = join(DATA, "pair.png");
+function offerPairing() {
+  const { code, ticket } = desk.offer();
+  return { code, url: `${base()}/?p=${ticket}` };
 }
-function redeem(code: unknown) {
-  if (!pairing || Date.now() > pairing.expires) return (pairing = null, false);
-  const a = Buffer.from(String(code)), b = Buffer.from(pairing.code);
-  if (a.length === b.length && timingSafeEqual(a, b)) return (pairing = null, true);
-  if (++pairing.misses >= 5) pairing = null;
-  return false;
+function admitted(how: string) {
+  rmSync(qrFile, { force: true }); // the QR code it showed is spent
+  console.log(`一台手机完成了配对（${how}）`);
 }
 
 // Disconnect: a new key, so every paired phone has to pair again.
 function disconnectAll() {
   TOKEN = writeToken();
-  pairing = null;
+  desk.close();
   for (const client of clients.keys()) { try { client.close(); } catch {} }
   clients.clear();
   saveSubscriptions({});
@@ -143,9 +154,6 @@ const db = new Database(join(DATA, "chat.sqlite3"));
 db.run(`CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'done', shot TEXT, note TEXT, action TEXT, ts REAL NOT NULL)`);
-// A turn that was running when the host last exited can never finish now.
-db.run(`UPDATE messages SET status='stopped', note=NULL WHERE status='working'`);
-
 const COLUMNS = "id, role, text, status, shot, note, action, ts";
 const getMessage = (id: number) => db.query(`SELECT ${COLUMNS} FROM messages WHERE id=?`).get(id) as Message | null;
 function addMessage(role: Message["role"], text: string, extra: Partial<Message> = {}) {
@@ -169,7 +177,10 @@ function recent(before = Number.MAX_SAFE_INTEGER, limit = 60) {
 function clearHistory() {
   db.run("DELETE FROM messages");
   for (const file of readdirSync(SHOTS)) { try { unlinkSync(join(SHOTS, file)); } catch {} }
-  if (turn) turn.id = addMessage("sky", "", { status: "working" }).id; // keep following the running task
+  if (turn) {
+    turn.id = addMessage("sky", "", { status: "working" }).id; // keep following the running task
+    keepTurn();
+  }
   broadcast("cleared", { messages: recent() });
 }
 
@@ -264,11 +275,41 @@ type Turn = {
   busy: boolean; // Skydive has been seen working on this turn
   startedAt: number;
   stopped: boolean;
-  timer?: ReturnType<typeof setTimeout>;
+  lost?: string; // why the helper went away, while there is still hope it comes back
+  timer?: ReturnType<typeof setTimeout>; // settles the turn when it fires
   wait?: number; // how long that timer was set for
 };
 let turn: Turn | null = null;
 const marked = (title: string) => title.startsWith(REPLY) || title.startsWith(ASK);
+
+// Skydive goes on working whatever happens to this process, so the turn in progress is
+// kept on disk too. A host that restarts mid-task takes the same reply up again.
+const turnFile = join(DATA, "turn.json");
+function keepTurn() {
+  if (!turn) return rmSync(turnFile, { force: true });
+  const { id, afterTask, startedAt, stopped } = turn;
+  writeFileSync(turnFile, JSON.stringify({ id, afterTask, startedAt, stopped }), { mode: 0o600 });
+}
+try {
+  const saved = JSON.parse(readFileSync(turnFile, "utf8"));
+  if (getMessage(saved.id)?.status === "working" && Date.now() - saved.startedAt < 30 * 60_000) {
+    turn = { id: saved.id, afterTask: saved.afterTask, title: "", busy: true, startedAt: saved.startedAt, stopped: !!saved.stopped };
+  }
+} catch {}
+// Any other reply still marked as running belongs to a turn nobody is following.
+db.run("UPDATE messages SET status='stopped', note=NULL WHERE status='working' AND id<>?", [turn?.id ?? 0]);
+keepTurn();
+
+// Settle the turn after `wait` ms, unless something sooner is already set.
+function settleIn(wait: number) {
+  if (!turn || (turn.timer && wait >= turn.wait!)) return;
+  clearTimeout(turn.timer);
+  Object.assign(turn, { wait, timer: setTimeout(finishTurn, wait) });
+}
+// How long the helper may be away before the turn is settled without it. It restarts
+// in three seconds; relaunching Skydive takes longer.
+const GRACE = Number(process.env.P2S_GRACE ?? 20_000);
+const LOST = "和 Skydive 的联系断了，不确定这条有没有执行完。先在 Mac 上确认，再决定要不要重发。";
 
 function onWatch(event: any) {
   if (event.error) return setOffline(event.error);
@@ -286,6 +327,10 @@ function onWatch(event: any) {
     broadcast("sky", sky);
   }
   if (!turn) return;
+  if (turn.lost) { // the helper is back
+    clearTimeout(turn.timer);
+    Object.assign(turn, { lost: undefined, timer: undefined, wait: undefined });
+  }
 
   if (event.task?.id > turn.afterTask && event.task.title) turn.title = event.task.title;
   // A marked title is the final answer; until then a title is just a progress line.
@@ -296,27 +341,29 @@ function onWatch(event: any) {
     turn.busy = true;
     clearTimeout(turn.timer);
     turn.timer = undefined;
-  } else if (turn.busy || Date.now() - turn.startedAt > 10_000) {
+  } else {
     // The answer reaches the title as the task closes, sometimes a moment after
     // Skydive goes idle. Finish as soon as it is there; without one, wait a little.
-    const wait = marked(turn.title) ? 250 : 1500;
-    if (!turn.timer || wait < turn.wait!) {
-      clearTimeout(turn.timer);
-      Object.assign(turn, { wait, timer: setTimeout(finishTurn, wait) });
-    }
+    // Idle before any work was seen may only mean Skydive has yet to start.
+    settleIn(marked(turn.title) ? 250 : turn.busy ? 1500 : idleLimit(turn));
   }
 }
+// A turn Skydive never visibly starts on is settled ten seconds after it was sent.
+const idleLimit = (t: Turn) => Math.max(1500, 10_000 - (Date.now() - t.startedAt));
 
 async function finishTurn() {
   const done = turn;
   if (!done) return;
   turn = null;
+  keepTurn();
   // Read the store once more: the watcher only ever shows the newest task, and a turn
   // that was steered mid-way spans several.
   const tasks: any[] = (await skyctl(["tasks", "--after", String(done.afterTask), "--limit", "20"])).tasks ?? [];
   const titles = tasks.map((t) => String(t.title ?? "")).filter(Boolean); // newest first
-  const title = titles.find(marked) ?? titles[0] ?? done.title;
-  const failed = tasks[0]?.reason === "failed" || tasks[0]?.state === "failed";
+  const answer = titles.find(marked);
+  const title = answer ?? titles[0] ?? done.title;
+  const lost = !!done.lost && !answer; // the helper never came back, and Skydive left no answer
+  const failed = lost || tasks[0]?.reason === "failed" || tasks[0]?.state === "failed";
   let shot: string | null = null;
   if (settings.view) {
     const name = `${done.id}-${Date.now()}.jpg`;
@@ -327,7 +374,7 @@ async function finishTurn() {
       try { unlinkSync(join(SHOTS, old)); } catch {}
     }
   }
-  const text = title.startsWith(REPLY) ? title.slice(REPLY.length).trim() : title;
+  const text = lost ? LOST : title.startsWith(REPLY) ? title.slice(REPLY.length).trim() : title;
   updateMessage(done.id, { shot, text, status: done.stopped ? "stopped" : failed ? "failed" : "done", note: null });
   // Stopping was the user's own doing; everything else is news.
   if (!done.stopped) {
@@ -341,10 +388,11 @@ function setOffline(reason: string) {
     Object.assign(sky, { online: false, reason, state: "idle", notices: [], prompts: [] });
     broadcast("sky", sky);
   }
-  if (turn) {
+  // Skydive may be working still, or have finished, with nobody watching. Give the
+  // helper time to return; after that the task store has the last word.
+  if (turn && !turn.lost) {
     clearTimeout(turn.timer);
-    updateMessage(turn.id, { status: "failed", note: null, text: explain(reason) });
-    turn = null;
+    Object.assign(turn, { lost: reason, wait: GRACE, timer: setTimeout(finishTurn, GRACE) });
   }
 }
 
@@ -414,14 +462,19 @@ function send(raw: string, mode: SendMode = "new") {
       addMessage("info", explain(result.error, result), { action: offer && JSON.stringify(offer) });
       return result;
     }
+    // The helper reports only changes. Whatever Skydive did while the message was being
+    // typed has been reported already, so start from the state last seen.
+    const busy = sky.state !== "idle";
     if (turn) {
       // A message sent mid-task steers the same task: keep filling the same reply.
       clearTimeout(turn.timer);
-      Object.assign(turn, { timer: undefined, busy: false, startedAt: Date.now() });
+      Object.assign(turn, { timer: undefined, wait: undefined, busy, startedAt: Date.now() });
     } else {
       const reply = addMessage("sky", "", { status: "working" });
-      turn = { id: reply.id, afterTask: result.after_task ?? 0, title: "", busy: false, startedAt: Date.now(), stopped: false };
+      turn = { id: reply.id, afterTask: result.after_task ?? 0, title: "", busy, startedAt: Date.now(), stopped: false };
     }
+    keepTurn();
+    if (!busy) settleIn(idleLimit(turn));
     return { ok: true };
   });
 }
@@ -430,7 +483,10 @@ function send(raw: string, mode: SendMode = "new") {
 function stop() {
   return exclusive(async () => {
     const result = await skyctl(["stop"]);
-    if (result.ok && turn) turn.stopped = true;
+    if (result.ok && turn) {
+      turn.stopped = true;
+      keepTurn();
+    }
     return result;
   });
 }
@@ -471,18 +527,24 @@ const server = Bun.serve({
   hostname: HOST,
   port: PORT,
   idleTimeout: 255,
+  maxRequestBodySize: 64 * 1024, // the longest message is a few kilobytes; the relay's nginx has the same cap
   async fetch(req, server) {
+    // Pairing decides who may talk; this decides who may even knock. In relay mode the
+    // only caller is this Mac's own end of the tunnel.
+    if (!nearby(server.requestIP(req)?.address ?? "")) return new Response("Forbidden", { status: 403 });
     const url = new URL(req.url);
     const path = url.pathname;
-    const ok = authed(req, url);
     const post = req.method === "POST";
+    const scanned = !post && path === "/" && desk.redeemTicket(url.searchParams.get("p"));
+    if (scanned) admitted("二维码");
+    const ok = scanned || authed(req, url);
 
     if (path === "/") {
       const html = asset("index.html")!.raw.toString("utf8")
         .replace(/(href|src)="\/([\w.-]+\.(?:css|js|png))"/g, (_, attr, name) => `${attr}="/${name}?v=${asset(name)?.version}"`)
         .replace("/manifest.webmanifest", ok ? `/manifest.webmanifest?k=${TOKEN}` : "/manifest.webmanifest");
       const headers = new Headers(PAGE_HEADERS);
-      if (matches(url.searchParams.get("k"))) headers.set("Set-Cookie", cookieHeader(req, url, TOKEN, 31536000));
+      if (scanned || matches(url.searchParams.get("k"))) headers.set("Set-Cookie", cookieHeader(req, url, TOKEN, 31536000));
       if (!gzipped(req)) return new Response(html, { headers });
       headers.set("Content-Encoding", "gzip");
       return new Response(Bun.gzipSync(html), { headers });
@@ -509,17 +571,20 @@ const server = Bun.serve({
     if (post) {
       // The cookie is SameSite=Strict; this also refuses a cross-site form that slips through.
       const origin = req.headers.get("origin");
-      const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-      if (origin && new URL(origin).host !== host) return json({ error: "cross_origin" }, 403);
+      const host = relayed(req, "x-forwarded-host") ?? req.headers.get("host");
+      if (origin && URL.parse(origin)?.host !== host) return json({ error: "cross_origin" }, 403);
     }
-    const body = post ? await req.json().catch(() => ({})) : {};
+    // Nothing an unpaired caller sends is read, except the code it offers to pair with.
+    const pairs = post && path === "/api/pair";
+    if (!ok && !pairs) return json({ error: "unpaired" }, 401);
+    const sent = post ? await req.json().catch(() => null) : null;
+    const body = sent && typeof sent === "object" ? sent : {};
 
-    // The one thing an unpaired phone may do: trade a pairing code for the key.
-    if (post && path === "/api/pair") {
-      if (!redeem(body.code)) return json({ ok: false, error: "bad_code" }, 403);
+    if (pairs) {
+      if (!desk.redeemCode(body.code)) return json({ ok: false, error: "bad_code" }, 403);
+      admitted("配对码");
       return json({ ok: true, key: TOKEN }, 200, { "Set-Cookie": cookieHeader(req, url, TOKEN, 31536000) });
     }
-    if (!ok) return json({ error: "unpaired" }, 401);
 
     if (path === "/api/events") {
       server.timeout(req, 0);
@@ -529,7 +594,7 @@ const server = Bun.serve({
           start(controller) {
             self = controller;
             clients.set(controller, url.searchParams.get("d") ?? "");
-            controller.enqueue(frame("hello", { sky, settings: publicSettings(), messages: recent() }));
+            controller.enqueue(frame("hello", { link: LINK, sky, settings: publicSettings(), messages: recent() }));
           },
           cancel() { clients.delete(self); },
         }),
@@ -547,7 +612,7 @@ const server = Bun.serve({
     }
     if (path === "/api/status") {
       const count = (db.query("SELECT COUNT(*) AS n FROM messages").get() as { n: number }).n;
-      return json({ url: base, sky, settings: publicSettings(), phones: clients.size, notified: Object.keys(subscriptions).length, messages: count, working: !!turn });
+      return json({ link: LINK, url: base(), also: spare(), sky, settings: publicSettings(), phones: clients.size, notified: Object.keys(subscriptions).length, messages: count, working: !!turn });
     }
     if (path === "/api/push-key") return json({ key: (await vapidKeys()).publicKey });
     if (post) {
@@ -560,7 +625,7 @@ const server = Bun.serve({
       if (path === "/api/press") return json(await exclusive(() => skyctl(["press", String(body.name)])));
       if (path === "/api/settings") return json({ ok: true, settings: await changeSettings(body) });
       if (path === "/api/clear") return (clearHistory(), json({ ok: true }));
-      if (path === "/api/pair-code") return json({ ok: true, code: newPairingCode(), url: `${base}/?k=${TOKEN}` });
+      if (path === "/api/pair-code") return json({ ok: true, link: LINK, also: spare(), ...offerPairing() });
       if (path === "/api/disconnect") {
         disconnectAll();
         return json({ ok: true }, 200, { "Set-Cookie": cookieHeader(req, url, "", 0) });
@@ -572,22 +637,23 @@ const server = Bun.serve({
 
 // ---------- startup ----------
 
-// Wi-Fi and Ethernet are en*; anything else (a VPN, a proxy's tunnel) is a last resort.
-function lanAddress() {
-  const found = Object.entries(networkInterfaces())
-    .flatMap(([name, list]) => (list ?? []).filter((net) => net.family === "IPv4" && !net.internal).map((net) => ({ name, address: net.address })))
-    .sort((a, b) => Number(b.name.startsWith("en")) - Number(a.name.startsWith("en")));
-  return found[0]?.address ?? "127.0.0.1";
-}
-const base = option("--public-url")?.replace(/\/$/, "") ?? `http://${HOST === "0.0.0.0" ? lanAddress() : HOST}:${server.port}`;
-console.log(`Phone2Skydive  ${base}`);
+// Where phones find this Mac. On the local network that is its Bonjour name, which
+// outlives a change of address; the address itself is the spare, for a network where
+// names do not resolve.
+const mdns = LINK === "lan" ? localName() : null;
+const at = (host: string) => `http://${host.includes(":") ? `[${host}]` : host}:${server.port}`;
+const base = () => PUBLIC_URL ?? at(LINK === "lan" ? mdns ?? addresses()[0] ?? "127.0.0.1" : HOST);
+const spare = () => (LINK === "lan" && mdns ? addresses().map(at) : []);
+
+console.log(`Phone2Skydive  ${base()}  ${{ lan: "同一 Wi-Fi 直连", relay: "经服务器中转", local: "仅本机" }[LINK]}`);
+for (const url of spare()) console.log(`备用地址      ${url}`);
 console.log("配对          ./p2s pair");
-if (HOST === "127.0.0.1" && !option("--public-url")) console.log("当前只有这台 Mac 自己能访问；加 --lan 让同一 Wi-Fi 下的手机连进来。");
+if (LINK === "local") console.log("当前只有这台 Mac 自己能访问。--lan：同一 Wi-Fi 下的手机直连；--public-url URL：经你的服务器中转。");
 
 if (flag("--pair") && existsSync(SKYCTL)) {
-  const png = join(DATA, "pair.png");
-  if ((await skyctl(["qr", `${base}/?k=${TOKEN}`, png])).ok) Bun.spawn(["open", png]);
-  console.log(`配对码        ${newPairingCode()}（5 分钟内有效）`);
+  const { code, url } = offerPairing();
+  if ((await skyctl(["qr", url, qrFile])).ok && process.stdout.isTTY) Bun.spawn(["open", qrFile]);
+  console.log(`配对码        ${code}（5 分钟内有效）`);
 }
 keepAwake();
 watch();

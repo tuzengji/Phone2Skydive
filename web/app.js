@@ -9,6 +9,7 @@ const messages = new Map();
 const unsent = []; // bubbles drawn before the host has echoed them
 let sky = { online: false, reason: "starting", state: "idle", notices: [], prompts: [] };
 let settings = { view: false, hint: true, awake: true, paused: false, screen: true };
+let link = "relay"; // how this phone reaches the Mac: "lan" is the same Wi-Fi, directly
 let connected = false;
 let greeted = false; // the host has answered at least once since the page opened
 let older = false; // the host holds messages older than the ones shown
@@ -23,6 +24,8 @@ localStorage.setItem("device", device);
 // even after that key has been replaced. So the key that counts is the one stored
 // here, and the one in the address is only trusted once the host accepts it.
 const urlKey = new URLSearchParams(location.search).get("k");
+// A scanned QR code leaves its ticket in the address. It is spent; drop it.
+if (!urlKey && location.search) history.replaceState(null, "", "/");
 const probe = (headers) => fetch("/api/messages?before=1", headers && { headers, credentials: "omit" }).catch(() => null);
 async function remember() {
   if (!urlKey || urlKey === localStorage.getItem("key")) return;
@@ -72,6 +75,7 @@ function connect() {
     renderSky();
   });
   on("hello", (data) => {
+    link = data.link ?? link;
     sky = data.sky;
     settings = data.settings;
     sync(data.messages);
@@ -123,7 +127,8 @@ function renderSky() {
   statusLine.textContent = label;
 
   const lines = sky.notices.map((n) => NOTICES[n] ?? n);
-  if (!connected && greeted) lines.push("连接断开，正在重连");
+  if (voiceNote) lines.push(voiceNote);
+  if (!connected && greeted) lines.push(link === "lan" ? "连接断开：手机要和 Mac 连着同一个 Wi-Fi" : "连接断开，正在重连");
   if (settings.paused) lines.push("远程操控已暂停，在设置里恢复");
   if (settings.view && !settings.screen) lines.push("Mac 上还没给 Phone2Skydive 开“屏幕录制”权限，截图发不过来");
   if (sky.voice === "listening") lines.push("Mac 上的麦克风正在听，会持续消耗额度");
@@ -142,7 +147,7 @@ function renderSky() {
   }
 
   for (const box of document.querySelectorAll("[data-setting]")) box.checked = !!settings[box.dataset.setting];
-  $("sheet-foot").textContent = `${connected ? "已连接" : "未连接"} ${location.host}`;
+  $("sheet-foot").textContent = `${connected ? "已连接" : "未连接"} ${location.host}${link === "lan" ? "，同一 Wi-Fi 直连" : ""}`;
   renderAction();
 }
 
@@ -364,7 +369,10 @@ function resize() {
   input.style.height = `${input.scrollHeight}px`;
   renderAction();
 }
-input.addEventListener("input", resize);
+input.addEventListener("input", (e) => {
+  if (e.isTrusted) hush(); // typing takes over from dictation
+  resize();
+});
 input.addEventListener("keydown", (e) => {
   // A hardware keyboard sends on Return; the on-screen one has the send key.
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
@@ -372,6 +380,7 @@ input.addEventListener("keydown", (e) => {
 
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
+  hush();
   const text = input.value.replace(/\s*\n+\s*/g, " ").trim(); // one line, as the host will store it
   if (!text) return void (busy() && post("/api/stop"));
   input.value = "";
@@ -404,6 +413,106 @@ $("starters").addEventListener("click", (e) => {
   resize();
   input.focus();
 });
+
+// ---------- dictation ----------
+
+// Speech becomes text in the input, for you to edit and send yourself; nothing is sent
+// on its own. The browser's recogniser does the work: Safari hands the audio to Apple,
+// as the keyboard's microphone key does, and none of it passes through the Mac or the
+// relay. Where a page may not listen (plain HTTP, some Home Screen apps), the button
+// points at that key instead.
+const mic = $("mic");
+const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+const KEYBOARD = "点键盘上的麦克风键听写";
+const HEARD = {
+  "not-allowed": `没有麦克风权限：在 iPhone 设置里允许后再试，或者${KEYBOARD}`,
+  "service-not-allowed": `这里不能用语音识别：打开键盘设置里的“启用听写”，或者${KEYBOARD}`,
+  "audio-capture": "找不到麦克风",
+  "network": `语音识别服务连不上，可以${KEYBOARD}`,
+  "language-not-supported": `这种语言识别不了，可以${KEYBOARD}`,
+  "no-speech": "没有听到声音",
+};
+let hearing = null; // the recognition in progress
+let voiceNote = "", voiceNoteTimer;
+let onDevice = false; // this browser can transcribe the language without sending audio out
+try {
+  Recognition?.available?.({ langs: [navigator.language], processLocally: true }).then((state) => { onDevice = state === "available"; }, () => {});
+} catch {}
+
+function say(note) {
+  clearTimeout(voiceNoteTimer);
+  voiceNote = note;
+  if (note) voiceNoteTimer = setTimeout(() => say(""), 7000);
+  renderSky();
+}
+function micState(state) {
+  mic.dataset.state = state;
+  mic.setAttribute("aria-pressed", String(state !== "idle"));
+  mic.setAttribute("aria-label", state === "idle" ? "语音输入" : "停止语音输入");
+  input.placeholder = state === "listening" ? "正在听…" : "操控电脑";
+}
+// Stop listening and keep the text as it stands; a late result must not overwrite it.
+function hush() {
+  const session = hearing;
+  if (!session) return;
+  hearing = null;
+  clearTimeout(session.limit);
+  micState("idle");
+  try { session.abort(); } catch {}
+}
+
+// Ask for the last words, and do not wait for them for ever.
+function wrapUp(session) {
+  try { session.stop(); } catch {}
+  setTimeout(() => hearing === session && hush(), 1500);
+}
+
+let typing = false; // the input held the caret when the microphone was tapped
+function listen() {
+  say("");
+  if (!Recognition || !window.isSecureContext) {
+    input.focus();
+    return say(`这里不能用网页语音识别，${KEYBOARD}`);
+  }
+  // What is heard goes where the caret is, or at the end when the input was not in use.
+  const before = input.value.slice(0, typing ? input.selectionStart : input.value.length);
+  const after = typing ? input.value.slice(input.selectionEnd) : "";
+  const session = new Recognition();
+  let problem = "";
+  session.lang = navigator.language || "zh-CN";
+  session.interimResults = true; // show the words as they come
+  session.continuous = false; // one utterance a tap; it ends by itself at a pause
+  if (onDevice) session.processLocally = true;
+  session.onstart = session.onaudiostart = () => { if (hearing === session) micState("listening"); };
+  session.onresult = (e) => {
+    if (hearing !== session) return;
+    // Every result so far, settled or not: some iPhones never mark one as final.
+    const heard = Array.from(e.results, (result) => result[0].transcript).join("").trimStart();
+    const gap = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(heard) ? " " : "";
+    input.value = before + gap + heard + after;
+    if (document.activeElement === input) input.setSelectionRange(input.value.length - after.length, input.value.length - after.length);
+    resize();
+  };
+  session.onerror = (e) => { problem = e.error; };
+  session.onend = () => {
+    if (hearing !== session) return;
+    hearing = null;
+    clearTimeout(session.limit);
+    micState("idle");
+    if (problem && problem !== "aborted") say(HEARD[problem] ?? `语音识别没成功，可以${KEYBOARD}`);
+    if (problem === "not-allowed" || problem === "service-not-allowed") input.focus();
+  };
+  hearing = session;
+  micState("starting");
+  session.limit = setTimeout(() => wrapUp(session), 60_000); // never leave the microphone open
+  try { session.start(); } catch { hearing = null; micState("idle"); say(`语音识别没成功，可以${KEYBOARD}`); }
+}
+// A second tap ends the utterance and keeps what was heard; before any sound has
+// been taken (a permission prompt, a recogniser that never answers) it simply cancels.
+mic.addEventListener("click", () => (!hearing ? listen() : mic.dataset.state === "listening" ? wrapUp(hearing) : hush()));
+mic.addEventListener("pointerdown", () => { typing = document.activeElement === input; });
+mic.addEventListener("mousedown", (e) => e.preventDefault()); // a mouse click must not take the caret out of the input
+document.addEventListener("visibilitychange", () => document.hidden && hush());
 
 // ---------- settings ----------
 
