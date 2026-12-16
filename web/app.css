@@ -249,3 +249,26 @@ button.row[data-armed] { font-weight: 650; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+#feedback { padding: 4px 10px; font-weight: 550; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+#pair-lang, #lang { background: transparent; border: 0; padding: 8px; color: var(--link); font: inherit; }
+#sheet-foot { overflow-wrap: anywhere; }
+#status { line-height: 1.2; max-width: 34vw; }
+#pair { max-height: 100%; overflow-y: auto; }
+#app:has(#pair:not([hidden])) header { grid-template-columns: auto 1fr auto; }
+#pair p { font-size: 16px; }
+#empty, #pair { padding-inline: 14px; }
+@media (max-width: 420px) {
+  header { gap: 5px; padding-inline: 10px; }
+  h1 { font-size: 17px; }
+  #status { font-size: 12.5px; }
+  .mark { width: 30px; height: 30px; }
+  #gear { width: 34px; margin: 0; }
+}
+@media (max-width: 355px) {
+  h1 { font-size: 15px; }
+  #status { max-width: 27vw; }
+  .row { font-size: 15px; }
+}
+@media (max-height: 620px) { .hero { width: 80px; height: 80px; } #empty,#pair {gap: 6px; padding-bottom: 0;} }
+@media (max-height: 410px) { .hero, #starters { display: none; } }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { follow, startHost, type Host } from "./harness";
 
 const watch = (host: Host) => follow(`${host.local}/api/events?d=test-phone-1`, host.paired());
-const send = (host: Host, text: string) => fetch(`${host.local}/api/send`, { method: "POST", headers: host.paired(), body: JSON.stringify({ text }) }).then((r) => r.json());
+const send = (host: Host, text: string) => fetch(`${host.local}/api/send`, { method: "POST", headers: host.paired(), body: JSON.stringify({ text, lang: "zh" }) }).then((r) => r.json());
 const working = (m: any) => m.role === "sky" && m.status === "working";
 
 test("a host restarted mid-task takes the reply up again", async () => {

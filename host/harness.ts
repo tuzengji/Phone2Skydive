@@ -42,7 +42,7 @@ export async function startHost(flags: string[] = [], { preload, env: extra = {}
     paired: () => ({ Authorization: `Bearer ${token()}` }),
     async ready() { for (let i = 0; i < 100 && !(await mac("/api/status")).sky.online; i++) await Bun.sleep(50); }, // the helper's first report
     cli(...args: string[]) {
-      const run = Bun.spawnSync([process.execPath, join(HERE, "cli.ts"), ...args], { env: { ...env, PATH: `${shims}:${process.env.PATH}` } });
+      const run = Bun.spawnSync([process.execPath, join(HERE, "cli.ts"), ...args], { env: { ...env, P2S_LANG: "en", PATH: `${shims}:${process.env.PATH}` } });
       return run.stdout.toString() + run.stderr.toString();
     },
     typed: () => (existsSync(join(data, "typed.log")) ? readFileSync(join(data, "typed.log"), "utf8").trim().split("\n") : []),

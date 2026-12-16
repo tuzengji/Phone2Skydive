@@ -9,12 +9,14 @@ import ApplicationServices
 let args = Array(CommandLine.arguments.dropFirst())
 let trusted = AXIsProcessTrustedWithOptions(
   [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-let screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
+let screen = CGPreflightScreenCaptureAccess()
 FileHandle.standardError.write(Data("permissions: accessibility=\(trusted) screen_recording=\(screen)\n".utf8))
-guard let program = args.first else { exit(trusted && screen ? 0 : 1) }
+let program = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+  .appendingPathComponent("run.sh")
+guard let path = args.first, URL(fileURLWithPath: path).resolvingSymlinksInPath() == program.resolvingSymlinksInPath() else { exit(1) }
 
 let child = Process()
-child.executableURL = URL(fileURLWithPath: program)
+child.executableURL = program
 child.arguments = Array(args.dropFirst())
 signal(SIGTERM, SIG_IGN)
 let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())

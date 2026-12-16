@@ -62,7 +62,7 @@ install)
 </dict></plist>
 XML
     codesign --force --sign - --identifier "$HOST" "$APP" 2>/dev/null
-    echo "built $APP: allow it under Privacy & Security > Accessibility and > Screen & System Audio Recording"
+    echo "built $APP: allow it under Privacy & Security > Accessibility"
   fi
   "$ROOT/run.sh" --build  # here rather than in the background, so the service is up when this returns
   if [[ " $* " == *" --lan "* && -f "$AGENTS/$TUNNEL.plist" ]]; then

@@ -11,7 +11,7 @@ DOMAIN=${1:?usage: relay.sh DOMAIN SSH_HOST [REMOTE_PORT]}
 RELAY=${2:?usage: relay.sh DOMAIN SSH_HOST [REMOTE_PORT]}
 RPORT=${3:-18765}
 # Both go into a config file and a remote command line.
-[[ $DOMAIN =~ '^[A-Za-z0-9.-]+$' && $RPORT =~ '^[0-9]+$' ]] || { echo "not a domain name and a port: $DOMAIN $RPORT" >&2; exit 1; }
+[[ $DOMAIN =~ '^[A-Za-z0-9.-]+$' && $RPORT =~ '^[0-9]{1,5}$' && $RPORT -gt 0 && $RPORT -le 65535 && $RELAY != -* ]] || { echo "not a domain name and a port: $DOMAIN $RPORT" >&2; exit 1; }
 remote() { ssh -o BatchMode=yes $RELAY "$@"; }
 conf() { sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__PORT__/$RPORT/g" deploy/nginx.conf | { [[ $1 == tls ]] && sed 's/^#TLS \{0,1\}//' || cat; } }
 

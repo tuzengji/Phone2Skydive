@@ -1,4 +1,4 @@
-// Draws the Home Screen icon: a lit blue cloud with a navy pointer on pale air.
+// Draws the Home Screen icon: a paper plane in a blue message bubble.
 // Usage: swift tools/icon.swift web
 import AppKit
 
@@ -17,45 +17,30 @@ func icon(_ size: Int) -> Data {
   let tile = CGGradient(colorsSpace: rgb, colors: [color(0xF6F7FE), color(0xE3E8F9)] as CFArray, locations: [0, 1])!
   ctx.drawLinearGradient(tile, start: .zero, end: CGPoint(x: 0, y: 200), options: [])
 
-  // The cloud sits a little smaller than in the page so iOS's corner mask clears it.
-  ctx.translateBy(x: 100, y: 100)
-  ctx.scaleBy(x: 0.8, y: 0.8)
-  ctx.translateBy(x: -100, y: -100)
-  let lobes: [(CGFloat, CGFloat, CGFloat)] = [
-    (100, 100, 50), (100, 56, 33), (134.4, 72.6, 33), (142.9, 109.8, 33), (119.1, 139.6, 33),
-    (80.9, 139.6, 33), (57.1, 109.8, 33), (65.6, 72.6, 33),
-  ]
-  let cloud = CGMutablePath()
-  for (x, y, r) in lobes { cloud.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
-  ctx.saveGState()
-  ctx.setShadow(offset: CGSize(width: 0, height: -8 * u), blur: 22 * u, color: color(0x2B6BEB, 0.45))
-  ctx.addPath(cloud)
-  ctx.setFillColor(color(0x3D9FF7))
-  ctx.fillPath(using: .winding)
-  ctx.restoreGState()
-  ctx.saveGState()
-  ctx.addPath(cloud)
-  ctx.clip(using: .winding)
-  let fill = CGGradient(
-    colorsSpace: rgb, colors: [color(0x2B6BEB), color(0x3D9FF7), color(0x8EDDFC), color(0xDDF6FF)] as CFArray,
-    locations: [0, 0.42, 0.78, 1])!
-  ctx.drawRadialGradient(fill, startCenter: CGPoint(x: 100, y: 102), startRadius: 0, endCenter: CGPoint(x: 100, y: 102), endRadius: 92, options: [.drawsAfterEndLocation])
-  let core = CGGradient(colorsSpace: rgb, colors: [color(0x5A4BEA, 0.8), color(0x5A4BEA, 0)] as CFArray, locations: [0, 1])!
-  ctx.drawRadialGradient(core, startCenter: CGPoint(x: 114, y: 130), startRadius: 0, endCenter: CGPoint(x: 114, y: 130), endRadius: 44, options: [])
-  ctx.restoreGState()
-
-  ctx.move(to: CGPoint(x: 80, y: 77))
-  ctx.addLine(to: CGPoint(x: 131, y: 96))
-  ctx.addLine(to: CGPoint(x: 98, y: 132))
+  let bubble = CGMutablePath()
+  bubble.move(to:CGPoint(x:100,y:22))
+  bubble.addCurve(to:CGPoint(x:14,y:98),control1:CGPoint(x:49,y:22),control2:CGPoint(x:14,y:55))
+  bubble.addCurve(to:CGPoint(x:45,y:156),control1:CGPoint(x:14,y:122),control2:CGPoint(x:24,y:140))
+  bubble.addLine(to:CGPoint(x:40,y:183))
+  bubble.addLine(to:CGPoint(x:75,y:170))
+  bubble.addQuadCurve(to:CGPoint(x:100,y:174),control:CGPoint(x:87,y:174))
+  bubble.addCurve(to:CGPoint(x:186,y:98),control1:CGPoint(x:149,y:174),control2:CGPoint(x:186,y:142))
+  bubble.addCurve(to:CGPoint(x:100,y:22),control1:CGPoint(x:186,y:54),control2:CGPoint(x:149,y:22))
+  bubble.closeSubpath()
+  ctx.addPath(bubble)
+  ctx.clip()
+  let fill = CGGradient(colorsSpace: rgb, colors: [color(0x38C9FF), color(0x2278F2), color(0x5653EE)] as CFArray, locations:[0,0.55,1])!
+  ctx.drawLinearGradient(fill, start:CGPoint(x:14,y:22), end:CGPoint(x:170,y:183), options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
+  ctx.move(to:CGPoint(x:50,y:96))
+  for (x,y) in [(155,57),(118,144),(96,114),(136,75),(84,107)] { ctx.addLine(to:CGPoint(x:x,y:y)) }
   ctx.closePath()
-  ctx.setFillColor(color(0x0A2540))
-  ctx.setStrokeColor(color(0x0A2540))
-  ctx.setLineWidth(11)
+  ctx.setFillColor(color(0xffffff))
+  ctx.setStrokeColor(color(0xffffff))
   ctx.setLineJoin(.round)
-  ctx.drawPath(using: .fillStroke)
-
+  ctx.setLineWidth(5)
+  ctx.drawPath(using:.fillStroke)
   return NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
 }
 
 let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "web"
-for size in [180, 512] { try! icon(size).write(to: URL(fileURLWithPath: "\(dir)/icon-\(size).png")) }
+for size in CommandLine.arguments.count > 2 ? [16,32,64,128,256,512,1024] : [180, 512] { try! icon(size).write(to: URL(fileURLWithPath: "\(dir)/icon-\(size).png")) }

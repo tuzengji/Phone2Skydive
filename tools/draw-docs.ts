@@ -51,12 +51,10 @@ const label = (x: number, y: number, str: string, size = 24, cls = "ink", weight
 const at = (x: number, y: number, art: string, scale = 1) =>
   `<g transform="translate(${x} ${y}) scale(${scale})">${art}</g>`;
 
-const cloud = `<radialGradient id="azure" cx=".48" cy=".68" r=".71">
-      <stop stop-color="#424feb"/><stop offset=".44" stop-color="#299bfc"/><stop offset=".76" stop-color="#8de3ff"/><stop offset="1" stop-color="#e9fbff"/>
-    </radialGradient>
-    <g id="mark">
-      <path fill="url(#azure)" d="M-17-25C-12-42 12-42 17-25Q36-25 34-7C46 6 35 22 25 23C20 40 4 39 0 35C-11 41-24 34-25 23C-39 21-44 3-34-7Q-36-25-17-25Z"/>
-      <path d="M-10-10 14 0 -1 15Z" stroke="#0a2540" stroke-width="5" stroke-linejoin="round" fill="#0a2540"/>
+const cloud = `<linearGradient id="b" x2=".9" y2="1"><stop stop-color="#38c9ff"/><stop offset=".55" stop-color="#2278f2"/><stop offset="1" stop-color="#5653ee"/></linearGradient>
+    <g id="mark" transform="scale(.46) translate(-100 -100)">
+      <path d="M100 22C49 22 14 55 14 98c0 24 10 42 31 58l-5 27 35-13q12 4 25 4c49 0 86-32 86-76s-37-76-86-76Z" fill="url(#b)"/>
+      <path d="M50 96 155 57 118 144 96 114 136 75 84 107Z" fill="white" stroke="white" stroke-linejoin="round" stroke-width="5"/>
     </g>`;
 const mark = (x: number, y: number, scale = 1) => at(x, y, '<use href="#mark"/>', scale);
 
@@ -140,7 +138,7 @@ for (const zh of [false, true]) {
       <rect x="8" y="8" width="181" height="330" rx="27" fill="url(#phone)"/>
       <rect x="71" y="15" width="55" height="15" rx="8" fill="#0c1933"/>
       ${mark(50, 58, .42)}
-      ${label(72, 64, "Skydive", 17, "brand", 700, "start")}
+      ${label(72, 63, "Phone2Skydive", 14, "brand", 700, "start")}
       <rect x="38" y="94" width="142" height="60" rx="19" fill="#121e36"/>
       <g fill="white">
         ${label(52, 119, t("Set the volume", "把音量调到"), 15, "", 550, "start")}
@@ -201,7 +199,7 @@ for (const zh of [false, true]) {
     return `${at(x, 75, drawing)}\n  ${label(x, baseline, title, 22)}`;
   }).join("\n  ");
   figure("pairing", t("Pair from a Mac and add the chat to your iPhone Home Screen", "在 Mac 上生成配对码，用 iPhone 相机扫码，再添加到主屏幕"), 196, `
-  ${trio([[terminal, t("Run on Mac", "在 Mac 上运行")], [scan, t("Scan with Camera", "相机扫码")], [share, t("Add to Home Screen", "添加到主屏幕")]])}
+  ${trio([[terminal, t("Pair on Mac", "在 Mac 上配对")], [scan, t("Scan with Camera", "相机扫码")], [share, t("Add to Home Screen", "添加到主屏幕")]])}
   ${next(254)}${next(506)}`, cloud);
 
   const mic = `<g class="line" style="stroke-width:2.6">

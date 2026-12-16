@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eaf4ff">
+  <title>Phone2Skydive · Text your Mac from your iPhone</title>
+  <meta name="description" content="Send Skydive a task from Safari, answer follow-up questions and stop work from your iPhone. An independent, open-source Mac companion.">
+  <meta property="og:title" content="Phone2Skydive · Text your Mac">
+  <meta property="og:description" content="A text conversation with Skydive from your iPhone. Try a simulated task in your browser.">
+  <meta property="og:image" content="https://phone2skydive.shouyulove.cn/share.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" as="image" href="clouds.webp">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="sky">
+      <header>
+        <a href="./" class="brand"><img src="mark.svg" width="37" height="37" alt="">Phone2Skydive</a>
+        <nav>
+          <a href="#demo" data-cn="互动演示">Demo</a>
+          <a href="#setup" data-cn="安装指南">Setup</a>
+          <a class="github" href="https://github.com/tuzengji/Phone2Skydive">GitHub <span aria-hidden="true">↗</span></a>
+          <button id="lang" lang="zh">中文</button>
+        </nav>
+      </header>
+      <div class="hero">
+        <div class="intro">
+          <h1 data-cn="给 Mac 发条消息。">Text your Mac.</h1>
+          <p data-cn="用 iPhone 和 Skydive 聊天。交代任务、回复追问，随时叫停。">Chat with Skydive from your iPhone. Send a task, answer a question or stop it in Safari.</p>
+          <div class="actions">
+            <a class="button" href="#setup"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span data-cn="下载 Mac 测试版">Download for Mac</span></a>
+            <a class="watch" href="#film"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.9a1.4 1.4 0 0 1 2.1-1.2l10 6.1a1.4 1.4 0 0 1 0 2.4l-10 6.1A1.4 1.4 0 0 1 7 18Z"/></svg><b data-cn="观看演示">Watch demo</b><time>0:29</time></a>
+          </div>
+        </div>
+        <section class="lab" id="demo" aria-label="Interactive simulation">
+          <div class="devices">
+            <div class="laptop">
+              <div class="monitor">
+                <div class="systembar"><b id="app-name">Finder</b><span data-cn="文件　 编辑　 显示　 前往">File　 Edit　 View　 Go</span><time>9:41 AM</time></div>
+                <div class="desktop">
+                  <div class="toolbar"><i></i><i></i><i></i><b id="window-name"></b><svg viewBox="0 0 74 18" aria-hidden="true"><path d="M2 3h5v5H2zM10 3h5v5h-5zM2 11h5v5H2zM10 11h5v5h-5zM30 4h14M30 9h14M30 14h14M67 12l5 5"/><circle cx="63" cy="8" r="6"/></svg></div>
+                  <div id="workspace"></div>
+                </div>
+                <div class="dock" aria-hidden="true">
+                  <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#2799ff"/><path d="M16 0Q12 10 12 17h4v15h9q7 0 7-8V8q0-8-8-8Z" fill="#d8eeff"/><path d="M8 9v4m15-4v4M6 21q10 7 20 0" fill="none" stroke="#002459" stroke-width="2" stroke-linecap="round"/></svg>
+                  <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#37adff"/><path d="M4 8h24v16H4Z" fill="white"/><path d="M4 9l12 9L28 9" fill="none" stroke="#37adff" stroke-width="2"/></svg>
+                  <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#fff"/><path d="M0 9V7Q0 0 8 0h16q8 0 8 8v1Z" fill="#ffc645"/><path stroke="#c3c5ce" d="M6 14h20M6 20h20M6 26h20"/></svg>
+                  <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#4585ef"/><path stroke="white" stroke-width="3" d="M8 23v-9M16 23V7M24 23V11"/></svg>
+                  <img src="mark.svg" alt="">
+                </div>
+              </div>
+            </div>
+            <div class="phone">
+              <div class="pstatus"><time>9:41</time><svg viewBox="0 0 55 12" aria-hidden="true"><path fill="currentColor" d="M0 7h3v4H0zM4 5h3v6H4zM8 3h3v8H8zM12 1h3v10h-3zM19 4Q25-2 32 4l-6.5 7Z"/><rect x="36" y="1" width="17" height="10" fill="none" stroke="currentColor" rx="3"/><rect x="38" y="3" height="6" width="13" rx="1.5"/><path d="M55 4v4" stroke="currentColor"/></svg></div>
+              <div class="phead"><img src="mark.svg" alt=""><div>Phone2Skydive<small data-cn="已连接">Connected</small></div></div>
+              <div id="chat" aria-live="polite"></div>
+              <button id="send"><span></span><i>↑</i></button>
+            </div>
+          </div>
+          <div class="selections" role="group" aria-label="Scenarios">
+            <button data-cn="整理桌面" aria-pressed="true">Organize files</button>
+            <button data-cn="修改幻灯片" aria-pressed="false">Edit a slide</button>
+            <button data-cn="查找 PDF" aria-pressed="false">Find a PDF</button>
+          </div>
+          <p class="simulation" data-cn="互动模拟 · 点手机里的箭头继续体验">Interactive simulation · Tap the arrow on the phone to continue.</p>
+        </section>
+      </div>
+    </div>
+    <div class="content">
+      <div class="bar"><span data-cn="开源 · MIT 许可">Open source · MIT</span><span data-cn="需要 Mac 上的 Skydive">Requires Skydive on Mac</span><span data-cn="支持 iPhone Safari">Works in iPhone Safari</span></div>
+      <section id="film">
+        <div>
+          <h2 data-cn="让对话继续。">Keep the conversation going.</h2>
+          <p data-cn="默认只收文字。需要看结果时可开启任务结束截图，全程不传视频。">Get a text reply or a question. For visual tasks, you can turn on one screenshot at the end. No video stream.</p>
+          <p data-cn="视频演示三个预设场景，使用模拟文件，未连接真实设备。">This walkthrough uses three simulated tasks and sample files.</p>
+        </div>
+        <video controls playsinline muted preload="none" poster="share.png" aria-label="Simulated walkthrough, with on-screen text" src="demo.mp4"></video>
+      </section>
+      <section id="setup">
+        <h2 data-cn="在 Mac 上开始。">Start on your Mac.</h2>
+        <p data-cn="Apple 芯片，macOS 26 或更高版本。请先确认 ChatGPT 桌面应用里的 Skydive 可用。">Apple silicon · macOS 26 or later. Check that you can open Skydive in the ChatGPT desktop app first.</p>
+        <ol>
+          <li><strong data-cn="安装菜单栏应用">Install the menu app</strong><p data-cn="将应用拖到“应用程序”。测试版只做了本机临时签名，未经 Apple 公证，系统可能阻止打开。也可按源码指南安装。">Drag the app into Applications. This beta has an ad hoc signature and no Apple notarization. macOS may block it. You can also build from source.</p></li>
+          <li><strong data-cn="选择可信网络">Use trusted Wi-Fi</strong><p data-cn="在纸飞机菜单里启动直连并授权辅助功能。直连使用明文 HTTP。外出时可按指南配置自有 HTTPS 中转。">Start from the paper plane menu and allow Accessibility. Local Wi-Fi uses plain HTTP. For remote use, follow the guide to set up your own HTTPS relay.</p></li>
+          <li><strong data-cn="配对 iPhone">Pair your iPhone</strong><p data-cn="用相机扫码，在 Safari 添加到主屏幕。如需配对码，输入 Mac 上显示的六位数字。保持 Mac 唤醒并解锁。">Scan the QR code. In Safari, add to Home Screen. Enter the six-digit code if asked. Keep your Mac awake and unlocked.</p></li>
+        </ol>
+        <div class="actions">
+          <a class="button" href="https://github.com/tuzengji/Phone2Skydive/releases/download/v0.1.0-beta/Phone2Skydive-0.1.0-beta-arm64.dmg" data-cn="下载测试版 DMG">Download beta DMG</a>
+          <a id="guide" href="https://github.com/tuzengji/Phone2Skydive#quick-start" data-cn="源码安装指南 ↗">Build from source ↗</a>
+        </div>
+      </section>
+      <section class="privacy"><h2 data-cn="权限和限制">Access and limits</h2>
+        <details><summary data-cn="手机能做的事">Phone access</summary><p data-cn="已配对的手机可以操控已解锁的 Mac、读取聊天记录和改设置。可在 Mac 菜单单独撤销设备。敏感操作请在电脑前监督。">Paired phones can control your unlocked Mac, view chat history and change settings. Revoke a device from the Mac menu. Supervise sensitive actions at the computer.</p></details>
+        <details><summary data-cn="文字答复的来源">Text replies</summary><p data-cn="实验性文字答复依赖 Skydive 的本地任务标题，可能不完整。重要结果请在 Mac 上核实，避免重复操作。">Experimental replies depend on Skydive’s local task titles and may be incomplete. Verify important outcomes on the Mac before repeating a request.</p></details>
+        <details><summary data-cn="数据经过的设备">Where data travels</summary><p data-cn="直连时，能读取局域网流量的人也能看到消息和设备凭证。中转时，自建服务器会解密 HTTPS 请求。这里只提供静态演示，不接收你的聊天消息。">On local HTTP, someone who can read the traffic can see messages and device credentials. Your own relay decrypts HTTPS requests. This site runs a separate, static simulation.</p></details>
+      </section>
+      <footer><span data-cn="独立开源项目，与 OpenAI 无关。">Independent open-source project. Unaffiliated with OpenAI.</span><a href="https://github.com/tuzengji/Phone2Skydive/releases/tag/v0.1.0-beta">v0.1.0-beta ↗</a></footer>
+    </div>
+  </main>
+</body>
+</html>

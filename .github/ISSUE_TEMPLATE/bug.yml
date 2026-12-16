@@ -1,0 +1,27 @@
+name: Report a problem
+description: Share a reproducible issue without secrets or private conversations.
+body:
+  - type: markdown
+    attributes:
+      value: For a security issue, follow SECURITY.md. Never paste launch URLs, QR codes, hostnames, chat logs or screenshots of your desktop.
+  - type: input
+    id: versions
+    attributes:
+      label: Phone2Skydive, macOS, iOS and ChatGPT versions
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - Same Wi-Fi
+        - Self-hosted relay
+        - Static demo
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, expected result and actual result
+      description: Use sample text and example files.
+    validations:
+      required: true

@@ -17,7 +17,7 @@ const quit = () => existsSync(join(DIR, "quit")); // a test creates this file to
 const title = (task: Task, now: number) =>
   now - task.at < WORK / 2 ? "" : now - task.at < WORK && !task.stopped ? "正在处理" : task.text.includes("问") ? "请求：需要你确认" : `回复：收到 ${task.text.split(" ")[0]}`;
 const state = (task: Task | undefined, now: number) => (task && !task.stopped && now - task.at < WORK ? "working" : "idle");
-const row = (task: Task, now: number) => ({ id: task.id, title: title(task, now), state: state(task, now) === "working" ? "running" : "done" });
+const row = (task: Task, now: number) => ({ id: task.id, title: process.env.P2S_FAKE_TITLE ?? title(task, now), state: state(task, now) === "working" ? "running" : "done" });
 const snapshot = (now = Date.now()) => {
   const last = tasks().at(-1);
   return { state: state(last, now), voice: "off", composer: true, draft: "", texts: [], buttons: [], locked: false, ...(last && { task: row(last, now) }) };

@@ -6,6 +6,6 @@ RELAY=${1:?usage: tunnel.sh SSH_HOST [REMOTE_PORT]}
 RPORT=${2:-18765}
 PORT=${P2S_PORT:-8765}
 opts=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
-# A tunnel that died without closing can hold the port for a minute or two; free it.
-ssh $opts $RELAY "pid=\$(ss -ltnpH 'sport = :$RPORT' | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1); [ -n \"\$pid\" ] && kill \$pid; true"
+# Never terminate another listener. launchd retries after a stale tunnel expires.
+[[ $RPORT =~ '^[0-9]{1,5}$' && $RPORT -gt 0 && $RPORT -le 65535 && $RELAY != -* ]] || exit 1
 exec ssh $opts -N -T -o ExitOnForwardFailure=yes -R 127.0.0.1:$RPORT:127.0.0.1:$PORT $RELAY

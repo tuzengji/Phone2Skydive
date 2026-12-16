@@ -14,47 +14,71 @@ let connected = false;
 let greeted = false; // the host has answered at least once since the page opened
 let older = false; // the host holds messages older than the ones shown
 
-// Tells the host which phone a stream belongs to, so it can notify the ones not looking.
-const device = localStorage.getItem("device") ?? Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-localStorage.setItem("device", device);
-
-// ---------- pairing ----------
-
-// The Home Screen app always opens at the address it was installed from, key included,
-// even after that key has been replaced. So the key that counts is the one stored
-// here, and the one in the address is only trusted once the host accepts it.
-const urlKey = new URLSearchParams(location.search).get("k");
-// A scanned QR code leaves its ticket in the address. It is spent; drop it.
-if (!urlKey && location.search) history.replaceState(null, "", "/");
-const probe = (headers) => fetch("/api/messages?before=1", headers && { headers, credentials: "omit" }).catch(() => null);
-async function remember() {
-  if (!urlKey || urlKey === localStorage.getItem("key")) return;
-  // Sent without the cookie, so the answer speaks for this key alone.
-  if ((await probe({ Authorization: `Bearer ${urlKey}` }))?.ok) localStorage.setItem("key", urlKey);
+// English is the fallback. A choice on this browser takes precedence over its locale.
+const lang = localStorage.getItem("language") || (/^zh/i.test(navigator.language) ? "zh" : "en");
+const zh = lang === "zh";
+const t = (en, cn) => zh ? cn : en;
+const language = $("lang");
+language.value = lang;
+function changeLanguage(value) {
+  localStorage.setItem("language", value);
+  location.reload();
+}
+language.onchange = () => changeLanguage(language.value);
+$("pair-lang").onclick = () => changeLanguage(zh ? "en" : "zh");
+if (zh) {
+  document.documentElement.lang = "zh-CN";
+  const copy = {
+    "#empty p": "告诉 Skydive 要在 Mac 上做什么",
+    "#starters button:nth-child(1)": "列出 Mac 上打开的应用",
+    "#starters button:nth-child(2)": "在备忘录记下买牛奶",
+    "#starters button:nth-child(3)": "把音量调到 30%",
+    "#pair h2": "配对手机", "#pair-form button": "配对", "#pair-lang": "English",
+    "#pair-error": "配对码不正确或已过期，请在 Mac 上重新生成。",
+    "#sheet-title": "设置", "#sheet-close": "完成", "#lang-label": "语言",
+    "#notify-row span": "任务完成时通知我", ".row:has([data-setting=view]) span": "完成后回传截图",
+    ".row:has([data-setting=hint]) span": "让 Skydive 用文字答复",
+    ".row:has([data-setting=awake]) span": "保持 Mac 唤醒",
+    ".row:has([data-setting=paused]) span": "暂停远程操控", "#viewer-close": "关闭",
+  };
+  for (const [selector, value] of Object.entries(copy)) document.querySelector(selector).textContent = value;
+  document.querySelector("#pair p").textContent = "在 Mac 菜单里点「配对」，或运行 ./p2s pair，输入显示的 6 位配对码。";
+  for (const [id, prompt] of Object.entries({ gear: "设置", latest: "回到最新", input: "发给 Skydive 的消息", "pair-code": "配对码", mic: "语音输入" })) $(id).setAttribute("aria-label", prompt);
+  for (const [id, label, confirm] of [["clear","清空聊天记录","再点一次，清空全部记录"],["disconnect","退出此设备","再点一次，退出此设备"]]) {
+    Object.assign($(id).dataset, { label, confirm });
+    $(id).textContent = label;
+  }
+  input.placeholder = "操控电脑";
+  $("viewer-img").alt = "Mac 屏幕";
 }
 
+// Remove legacy launch secrets and cached data. Only an HttpOnly cookie admits a browser.
+if (location.search) history.replaceState(null, "", "/");
+for (const key of ["device", "key", "thread"]) localStorage.removeItem(key);
+const probe = () => fetch("/api/messages?before=1").catch(() => null);
 function unpaired() {
-  const saved = localStorage.getItem("key");
-  if (saved && saved !== urlKey) return location.replace(`/?k=${encodeURIComponent(saved)}`);
-  localStorage.removeItem("key");
-  localStorage.removeItem("thread");
   source?.close();
   source = null;
-  for (const id of ["thread", "empty", "gear", "sheet", "latest"]) $(id).hidden = true;
+  connected = false;
+  hush();
+  sessionStorage.removeItem("draft");
+  sessionStorage.removeItem("pending");
+  input.value = "";
+  thread.replaceChildren();
+  nodes.clear();
+  messages.clear();
+  $("viewer-img").removeAttribute("src");
+  for (const id of ["thread", "empty", "gear", "sheet", "latest", "viewer"]) $(id).hidden = true;
   document.querySelector("footer").hidden = true;
   $("pair").hidden = false;
   statusLine.dataset.tone = "off";
-  statusLine.textContent = "未配对";
+  statusLine.textContent = t("Unpaired", "未配对");
   subscription().then((sub) => sub?.unsubscribe()).catch(() => {});
 }
-
 $("pair-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const result = await post("/api/pair", { code: $("pair-code").value.trim() });
-  if (result.ok) {
-    localStorage.setItem("key", result.key);
-    return location.replace(`/?k=${encodeURIComponent(result.key)}`);
-  }
+  if (result.ok) return location.replace("/");
   $("pair-error").hidden = false;
   $("pair-code").select();
 });
@@ -67,7 +91,8 @@ let source, lastHeard = 0, lastProbe = 0;
 function connect() {
   source?.close();
   lastHeard = Date.now();
-  source = new EventSource(`/api/events?d=${device}`);
+  if (document.hidden) return;
+  source = new EventSource("/api/events");
   const on = (event, handle) => source.addEventListener(event, (e) => {
     lastHeard = Date.now();
     connected = true;
@@ -91,49 +116,50 @@ function connect() {
     // Refused rather than unreachable? Then this phone is no longer paired.
     if (Date.now() - lastProbe < 5000) return;
     lastProbe = Date.now();
-    if ((await probe())?.status === 401) unpaired();
+    const current = source;
+    if ((await probe())?.status === 401 && current === source) unpaired();
   };
 }
 function revive() {
-  if (document.hidden || !source) return;
-  if (source.readyState === EventSource.CLOSED || Date.now() - lastHeard > 40_000) connect();
+  if (document.hidden || !$("pair").hidden) return;
+  if (!source || source.readyState === EventSource.CLOSED || Date.now() - lastHeard > 40_000) connect();
 }
 setInterval(revive, 5000);
 // Closing the stream on the way out tells the host at once that nobody is looking,
 // which is its cue to send a notification instead.
 document.addEventListener("visibilitychange", () => (document.hidden ? source?.close() : revive()));
-window.addEventListener("online", () => source && connect());
+window.addEventListener("online", () => !document.hidden && source && connect());
 window.addEventListener("pageshow", revive);
 
 // ---------- status ----------
 
-const NOTICES = { "Slow connection": "Mac 的网络慢", "Skydive is unavailable": "Skydive 暂时不可用" };
-const PROMPTS = { Continue: "继续", Retry: "重试" };
+const NOTICES = !zh ? {} : { "Slow connection": "Mac 的网络慢", "Skydive is unavailable": "Skydive 暂时不可用" };
+const PROMPTS = !zh ? {} : { Continue: "继续", Retry: "重试" };
 const ASK = "请求：";
 const working = () => [...messages.values()].some((m) => m.status === "working");
 const busy = () => connected && sky.online && (sky.state !== "idle" || working());
 
 function renderSky() {
   if (!source) return; // unpaired: the pairing screen owns the page
-  let tone = "off", label = greeted ? "未连接" : "连接中";
+  let tone = "off", label = greeted ? t("Offline", "未连接") : t("Connecting", "连接中");
   if (connected) {
-    if (!sky.online) label = sky.reason === "skydive_not_running" ? "Skydive 未打开" : sky.reason === "starting" ? "连接中" : "Mac 端异常";
-    else if (sky.locked) label = "Mac 已锁屏";
-    else if (busy()) [tone, label] = ["busy", "执行中"];
-    else if (settings.paused) label = "已暂停";
-    else [tone, label] = ["idle", "空闲"];
+    if (!sky.online) label = sky.reason === "skydive_not_running" ? t("Open Skydive", "Skydive 未打开") : sky.reason === "starting" ? t("Connecting", "连接中") : t("Check Mac", "Mac 端异常");
+    else if (sky.locked) label = t("Mac locked", "Mac 已锁屏");
+    else if (busy()) [tone, label] = ["busy", t("Working", "执行中")];
+    else if (settings.paused) label = t("Paused", "已暂停");
+    else [tone, label] = ["idle", t("Ready", "空闲")];
   }
   statusLine.dataset.tone = tone;
   statusLine.textContent = label;
 
   const lines = sky.notices.map((n) => NOTICES[n] ?? n);
   if (voiceNote) lines.push(voiceNote);
-  if (!connected && greeted) lines.push(link === "lan" ? "连接断开：手机要和 Mac 连着同一个 Wi-Fi" : "连接断开，正在重连");
-  if (settings.paused) lines.push("远程操控已暂停，在设置里恢复");
-  if (settings.view && !settings.screen) lines.push("Mac 上还没给 Phone2Skydive 开“屏幕录制”权限，截图发不过来");
-  if (sky.voice === "listening") lines.push("Mac 上的麦克风正在听，会持续消耗额度");
+  if (!connected && greeted) lines.push(link === "lan" ? t("Reconnect to the same Wi-Fi as your Mac.", "连接断开：手机要和 Mac 连着同一个 Wi-Fi") : t("Disconnected. Reconnecting…", "连接断开，正在重连"));
+  if (settings.paused) lines.push(t("Remote control paused. Resume in settings.", "远程操控已暂停，在设置里恢复"));
+  if (settings.view && !settings.screen) lines.push(t("Allow Screen Recording on the Mac for screenshots.", "Mac 上还没给 Phone2Skydive 开“屏幕录制”权限，截图发不过来"));
+  if (sky.voice === "listening") lines.push(t("The Mac microphone is listening and using your allowance.", "Mac 上的麦克风正在听，会持续消耗额度"));
   notice.hidden = !lines.length;
-  notice.textContent = lines.join("；");
+  notice.textContent = lines.join(t(" ", "。"));
 
   prompts.hidden = !sky.prompts.length;
   if (prompts.dataset.shown !== sky.prompts.join()) {
@@ -147,7 +173,7 @@ function renderSky() {
   }
 
   for (const box of document.querySelectorAll("[data-setting]")) box.checked = !!settings[box.dataset.setting];
-  $("sheet-foot").textContent = `${connected ? "已连接" : "未连接"} ${location.host}${link === "lan" ? "，同一 Wi-Fi 直连" : ""}`;
+  $("sheet-foot").textContent = `${connected ? t("Connected", "已连接") : t("Offline", "未连接")} ${location.host}${link === "lan" ? t(" · Same Wi-Fi", "，同一 Wi-Fi 直连") : ""}`;
   renderAction();
 }
 
@@ -156,8 +182,8 @@ function renderAction() {
   const hasText = !!input.value.trim();
   const mode = !hasText && busy() ? "stop" : "send";
   action.dataset.mode = mode;
-  action.setAttribute("aria-label", mode === "stop" ? "停止" : "发送");
-  action.disabled = mode === "send" && !hasText;
+  action.setAttribute("aria-label", mode === "stop" ? t("Stop", "停止") : t("Send", "发送"));
+  action.disabled = mode === "send" && (!hasText || normalize(input.value).length > 1500);
 }
 
 // ---------- thread ----------
@@ -182,6 +208,7 @@ function clock(ts) {
   const time = `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
   const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const days = Math.round((midnight(now) - midnight(date)) / 864e5);
+  if (!zh) return days === 0 ? time : (days === 1 ? "Yesterday" : date.toLocaleDateString("en", { month: "short", day: "numeric" })) + " " + time;
   return days === 0 ? time : days === 1 ? `昨天 ${time}` : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 
@@ -213,7 +240,6 @@ function upsert(message) {
   }
   paint(node, message);
   layout();
-  stash();
   if (stick) scrollToEnd(true);
 }
 
@@ -225,7 +251,6 @@ function reset(list) {
   older = list.length >= PAGE;
   for (const message of list) upsert(message);
   layout();
-  stash();
   scrollToEnd(true);
 }
 
@@ -236,7 +261,10 @@ function sync(list) {
   const cleared = [...nodes.keys()].some((id) => !ids.has(id) && (whole || id >= first));
   if (!greeted || cleared) reset(list);
   else for (const message of list) upsert(message);
-  if (!greeted) remembered().then(showNotify);
+  if (!greeted) {
+    remembered().then(showNotify);
+    if (sessionStorage.getItem("pending")) feedback(t("Check delivery before retrying.", "重试前请先确认是否送达。"));
+  }
   greeted = true;
 }
 
@@ -280,9 +308,14 @@ function paint(node, message) {
     node.textContent = message.text;
     const offer = message.action && JSON.parse(message.action);
     if (offer?.text) {
-      const button = el("button", "", offer.label);
+      const button = el("button", "", offer.mode === "replace" ? t("Replace draft and send", "清掉草稿并发送") : t("Retry", "重发"));
       button.type = "button";
-      button.onclick = () => { button.remove(); post("/api/send", { text: offer.text, mode: offer.mode }); };
+      button.onclick = async () => {
+        button.disabled = true;
+        const result = await post("/api/send", { text: offer.text, mode: offer.mode, id: button.dataset.id ??= nonce(), lang });
+        if (result.error === "network") { button.disabled = false; feedback(t("Check the Mac before retrying.", "重试前请先检查 Mac。")); }
+        else button.remove();
+      };
       node.append(button);
     }
     return;
@@ -298,11 +331,11 @@ function paint(node, message) {
       node.replaceChildren(live);
       tick();
     }
-    live.querySelector(".live-text").textContent = message.note || "正在执行";
+    live.querySelector(".live-text").textContent = message.note || t("Working", "正在执行");
     return;
   }
   const lines = message.text.split("\n").map((line) => line.trim()).filter(Boolean);
-  const fallback = { done: "完成", stopped: "已停止", failed: "没有完成" }[message.status];
+  const fallback = { done: t("Done", "完成"), stopped: t("Stopped", "已停止"), failed: t("Not completed", "没有完成") }[message.status];
   const quiet = message.status === "failed" || (!lines.length && message.status === "stopped");
   const parts = (lines.length ? lines : [fallback]).map((line) => {
     if (!line.startsWith(ASK)) return el("p", quiet ? "ghost" : "note", line);
@@ -316,11 +349,11 @@ function paint(node, message) {
     tip.innerHTML = '<svg class="tip" aria-hidden="true"><use href="#tip"/></svg>';
     parts.unshift(tip.firstChild);
   }
-  if (message.status === "stopped" && lines.length) parts.push(el("p", "ghost", "已停止"));
+  if (message.status === "stopped" && lines.length) parts.push(el("p", "ghost", t("Stopped", "已停止")));
   if (message.shot) {
     const screen = el("button", "screen");
     screen.type = "button";
-    screen.setAttribute("aria-label", "放大 Mac 屏幕截图");
+    screen.setAttribute("aria-label", t("Expand screenshot", "放大 Mac 屏幕截图"));
     const img = new Image();
     img.alt = "";
     img.loading = "lazy";
@@ -337,21 +370,10 @@ function paint(node, message) {
 function tick() {
   for (const item of document.querySelectorAll(".live-clock")) {
     const seconds = Math.max(0, Math.round(Date.now() / 1000 - Number(item.dataset.since)));
-    item.textContent = seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+    item.textContent = !zh ? (seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`) : seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
   }
 }
 setInterval(tick, 1000);
-
-// The last messages are kept on the phone, so the thread is there the instant the app
-// opens, before the Mac has answered.
-let stashing;
-function stash() {
-  clearTimeout(stashing);
-  stashing = setTimeout(() => {
-    const recent = [...messages.values()].sort((a, b) => a.id - b.id).slice(-40);
-    try { localStorage.setItem("thread", JSON.stringify(recent)); } catch {}
-  }, 300);
-}
 
 // ---------- composer ----------
 
@@ -364,7 +386,17 @@ async function post(path, body) {
   }
 }
 
+const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+const normalize = text => text.replace(/\s*\n+\s*/g, " ").trim();
+function feedback(text = "") {
+  $("feedback").hidden = !text;
+  $("feedback").textContent = text;
+}
 function resize() {
+  if (input.value) sessionStorage.setItem("draft", input.value);
+  else sessionStorage.removeItem("draft");
+  const length = normalize(input.value).length;
+  feedback(length > 1500 ? t(`${length} / 1,500. Shorten your draft before sending.`, `${length} / 1,500，请缩短后再发。`) : "");
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
   renderAction();
@@ -375,14 +407,20 @@ input.addEventListener("input", (e) => {
 });
 input.addEventListener("keydown", (e) => {
   // A hardware keyboard sends on Return; the on-screen one has the send key.
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   hush();
-  const text = input.value.replace(/\s*\n+\s*/g, " ").trim(); // one line, as the host will store it
+  const draft = input.value;
+  const text = normalize(draft);
   if (!text) return void (busy() && post("/api/stop"));
+  if (text.length > 1500) return resize();
+  if (!connected) return feedback(t("Offline. Your draft is saved.", "连接中断，草稿已保留。"));
+  const pending = JSON.parse(sessionStorage.getItem("pending") || "null");
+  const id = pending?.text === text ? pending.id : nonce();
+  sessionStorage.setItem("pending", JSON.stringify({ text, id }));
   input.value = "";
   resize();
   // Draw the bubble now; the host's echo, a moment later, takes it over. It stays dim
@@ -392,12 +430,15 @@ $("composer").addEventListener("submit", async (e) => {
   append(item.node, Date.now() / 1000);
   layout();
   scrollToEnd(true);
-  const result = await post("/api/send", { text });
+  const result = await post("/api/send", { text, id, lang });
+  const active = JSON.parse(sessionStorage.getItem("pending") || "null")?.id === id;
+  if (active && result.error !== "network") sessionStorage.removeItem("pending");
   item.node.classList.remove("pending");
-  if (result.error === "network") {
-    if (!input.value) { input.value = text; resize(); }
-    connected = false;
-    renderSky();
+  if (["network", "bad_text", "unconfirmed", "bad_id", "unpaired"].includes(result.error)) {
+    if (!input.value && $("pair").hidden) { input.value = draft; resize(); }
+    feedback(result.error === "bad_text" ? t("Edit the text and try again.", "请修改内容后再试。")
+      : t("Delivery uncertain. Check the Mac before retrying.", "未能确认送达，请先检查 Mac。"));
+    if (result.error === "unpaired") unpaired();
   } else {
     await new Promise((done) => setTimeout(done, 2000)); // the echo may trail the answer
   }
@@ -423,14 +464,14 @@ $("starters").addEventListener("click", (e) => {
 // points at that key instead.
 const mic = $("mic");
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-const KEYBOARD = "点键盘上的麦克风键听写";
+const KEYBOARD = t("Use keyboard dictation.", "点键盘上的麦克风键听写");
 const HEARD = {
-  "not-allowed": `没有麦克风权限：在 iPhone 设置里允许后再试，或者${KEYBOARD}`,
-  "service-not-allowed": `这里不能用语音识别：打开键盘设置里的“启用听写”，或者${KEYBOARD}`,
-  "audio-capture": "找不到麦克风",
-  "network": `语音识别服务连不上，可以${KEYBOARD}`,
-  "language-not-supported": `这种语言识别不了，可以${KEYBOARD}`,
-  "no-speech": "没有听到声音",
+  "not-allowed": !zh ? "Allow microphone access or use keyboard dictation." : `没有麦克风权限：在 iPhone 设置里允许后再试，或者${KEYBOARD}`,
+  "service-not-allowed": !zh ? "Enable Dictation in keyboard settings." : `这里不能用语音识别：打开键盘设置里的“启用听写”，或者${KEYBOARD}`,
+  "audio-capture": t("Microphone unavailable.", "找不到麦克风"),
+  "network": !zh ? "Speech service offline. " + KEYBOARD : `语音识别服务连不上，可以${KEYBOARD}`,
+  "language-not-supported": !zh ? "Language unavailable. " + KEYBOARD : `这种语言识别不了，可以${KEYBOARD}`,
+  "no-speech": t("No speech detected.", "没有听到声音"),
 };
 let hearing = null; // the recognition in progress
 let voiceNote = "", voiceNoteTimer;
@@ -448,8 +489,8 @@ function say(note) {
 function micState(state) {
   mic.dataset.state = state;
   mic.setAttribute("aria-pressed", String(state !== "idle"));
-  mic.setAttribute("aria-label", state === "idle" ? "语音输入" : "停止语音输入");
-  input.placeholder = state === "listening" ? "正在听…" : "操控电脑";
+  mic.setAttribute("aria-label", state === "idle" ? t("Dictate", "语音输入") : t("Stop dictation", "停止语音输入"));
+  input.placeholder = state === "listening" ? t("Listening…", "正在听…") : t("Message your Mac", "操控电脑");
 }
 // Stop listening and keep the text as it stands; a late result must not overwrite it.
 function hush() {
@@ -472,14 +513,14 @@ function listen() {
   say("");
   if (!Recognition || !window.isSecureContext) {
     input.focus();
-    return say(`这里不能用网页语音识别，${KEYBOARD}`);
+    return say(t("In-page speech unavailable. " + KEYBOARD, `这里不能用网页语音识别，${KEYBOARD}`));
   }
   // What is heard goes where the caret is, or at the end when the input was not in use.
   const before = input.value.slice(0, typing ? input.selectionStart : input.value.length);
   const after = typing ? input.value.slice(input.selectionEnd) : "";
   const session = new Recognition();
   let problem = "";
-  session.lang = navigator.language || "zh-CN";
+  session.lang = navigator.language || "en-US";
   session.interimResults = true; // show the words as they come
   session.continuous = false; // one utterance a tap; it ends by itself at a pause
   if (onDevice) session.processLocally = true;
@@ -499,13 +540,13 @@ function listen() {
     hearing = null;
     clearTimeout(session.limit);
     micState("idle");
-    if (problem && problem !== "aborted") say(HEARD[problem] ?? `语音识别没成功，可以${KEYBOARD}`);
+    if (problem && problem !== "aborted") say(HEARD[problem] ?? t("Dictation failed. " + KEYBOARD, `语音识别没成功，可以${KEYBOARD}`));
     if (problem === "not-allowed" || problem === "service-not-allowed") input.focus();
   };
   hearing = session;
   micState("starting");
   session.limit = setTimeout(() => wrapUp(session), 60_000); // never leave the microphone open
-  try { session.start(); } catch { hearing = null; micState("idle"); say(`语音识别没成功，可以${KEYBOARD}`); }
+  try { session.start(); } catch { hearing = null; micState("idle"); say(t("Dictation failed. " + KEYBOARD, `语音识别没成功，可以${KEYBOARD}`)); }
 }
 // A second tap ends the utterance and keeps what was heard; before any sound has
 // been taken (a permission prompt, a recogniser that never answers) it simply cancels.
@@ -555,9 +596,8 @@ $("clear").addEventListener("click", async (e) => {
 });
 $("disconnect").addEventListener("click", async (e) => {
   if (!confirmed(e.currentTarget)) return;
-  await post("/api/disconnect");
-  localStorage.removeItem("key");
-  unpaired();
+  if ((await post("/api/logout")).ok) unpaired();
+  else $("sheet-foot").textContent = t("Could not sign out. Check your connection.", "退出失败，请检查连接。");
 });
 
 // ---------- notifications ----------
@@ -565,23 +605,23 @@ $("disconnect").addEventListener("click", async (e) => {
 // Belongs to this phone, not to the Mac: each phone decides for itself. iOS offers it
 // only to an app on the Home Screen, and only over HTTPS.
 const notifyBox = $("notify");
-const canNotify = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const canNotify = location.protocol === "https:" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 // No worker is registered until notifications are first switched on.
 const subscription = async () => (canNotify && (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription()) || null;
 const remembered = async () => {
   const sub = await subscription().catch(() => null);
-  if (sub) post("/api/push", { device, subscription: sub.toJSON() }); // the Mac may have forgotten it
+  if (sub) post("/api/push", { subscription: sub.toJSON() }); // the Mac may have forgotten it
   return !!sub;
 };
 function showNotify(on) {
-  $("notify-row").hidden = !canNotify;
+  $("notify-row").hidden = link !== "relay" || !canNotify;
   notifyBox.checked = on;
 }
 notifyBox.addEventListener("change", async () => {
   try {
     if (!notifyBox.checked) {
       await (await subscription())?.unsubscribe();
-      return void post("/api/push", { device, subscription: null });
+      return void post("/api/push", { subscription: null });
     }
     // Asked first, before anything else is awaited: iOS only allows it straight from a tap.
     if ((await Notification.requestPermission()) !== "granted") throw new Error("denied");
@@ -589,10 +629,10 @@ notifyBox.addEventListener("change", async () => {
     const { key } = await (await fetch("/api/push-key")).json();
     const serverKey = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
     const sub = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
-    if (!(await post("/api/push", { device, subscription: sub.toJSON() })).ok) throw new Error("refused");
+    if (!(await post("/api/push", { subscription: sub.toJSON() })).ok) throw new Error("refused");
   } catch {
     notifyBox.checked = false;
-    $("sheet-foot").textContent = Notification.permission === "denied" ? "通知被系统关掉了，到 iPhone 的“设置 › 通知”里打开" : "通知没能打开";
+    $("sheet-foot").textContent = Notification.permission === "denied" ? t("Allow alerts in iPhone Settings → Notifications.", "通知被系统关掉了，到 iPhone 的“设置 › 通知”里打开") : t("Could not enable notifications.", "通知没能打开");
   }
 });
 
@@ -628,10 +668,9 @@ if (viewport) {
 
 // ---------- start ----------
 
-try { for (const message of JSON.parse(localStorage.getItem("thread") ?? "[]")) upsert(message); } catch {}
+input.value = sessionStorage.getItem("draft") || JSON.parse(sessionStorage.getItem("pending") || "null")?.text || "";
+resize();
 layout();
-if (!urlKey && !localStorage.getItem("key")) empty.hidden = true; // probably unpaired: let the host say so first
-scrollToEnd(true);
+empty.hidden = true;
 connect();
 renderSky();
-remember();

@@ -1,6 +1,6 @@
 {
-  "name": "Skydive",
-  "short_name": "Skydive",
+  "name": "Phone2Skydive",
+  "short_name": "Phone2Sky",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

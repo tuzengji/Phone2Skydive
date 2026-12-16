@@ -8,12 +8,10 @@
     .brand { fill: #102452; }
   </style>
   <defs>
-    <radialGradient id="azure" cx=".48" cy=".68" r=".71">
-      <stop stop-color="#424feb"/><stop offset=".44" stop-color="#299bfc"/><stop offset=".76" stop-color="#8de3ff"/><stop offset="1" stop-color="#e9fbff"/>
-    </radialGradient>
-    <g id="mark">
-      <path fill="url(#azure)" d="M-17-25C-12-42 12-42 17-25Q36-25 34-7C46 6 35 22 25 23C20 40 4 39 0 35C-11 41-24 34-25 23C-39 21-44 3-34-7Q-36-25-17-25Z"/>
-      <path d="M-10-10 14 0 -1 15Z" stroke="#0a2540" stroke-width="5" stroke-linejoin="round" fill="#0a2540"/>
+    <linearGradient id="b" x2=".9" y2="1"><stop stop-color="#38c9ff"/><stop offset=".55" stop-color="#2278f2"/><stop offset="1" stop-color="#5653ee"/></linearGradient>
+    <g id="mark" transform="scale(.46) translate(-100 -100)">
+      <path d="M100 22C49 22 14 55 14 98c0 24 10 42 31 58l-5 27 35-13q12 4 25 4c49 0 86-32 86-76s-37-76-86-76Z" fill="url(#b)"/>
+      <path d="M50 96 155 57 118 144 96 114 136 75 84 107Z" fill="white" stroke="white" stroke-linejoin="round" stroke-width="5"/>
     </g>
     <linearGradient id="sky" x1="0" y1=".2" x2="1" y2=".72">
       <stop stop-color="#091b47"/><stop offset=".53" stop-color="#224eb9"/><stop offset=".83" stop-color="#348ceb"/><stop offset="1" stop-color="#85d9ff"/>
@@ -76,7 +74,7 @@
       <rect x="8" y="8" width="181" height="330" rx="27" fill="url(#phone)"/>
       <rect x="71" y="15" width="55" height="15" rx="8" fill="#0c1933"/>
       <g transform="translate(50 58) scale(0.42)"><use href="#mark"/></g>
-      <text x="72" y="64" text-anchor="start" font-size="17" font-weight="700" class="brand">Skydive</text>
+      <text x="72" y="63" text-anchor="start" font-size="14" font-weight="700" class="brand">Phone2Skydive</text>
       <rect x="38" y="94" width="142" height="60" rx="19" fill="#121e36"/>
       <g fill="white">
         <text x="52" y="119" text-anchor="start" font-size="15" font-weight="550" class="">Set the volume</text>

@@ -10,6 +10,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { addresses, localName, nearby } from "./net";
+import { devices, lifetime } from "./devices";
+import { receipts } from "./receipts";
 import { pairingDesk, same } from "./pairing";
 import { loadVapid, push, type Subscription, type Vapid } from "./push";
 
@@ -18,8 +20,10 @@ const SKYCTL = process.env.P2S_SKYCTL ?? join(ROOT, "bin/skyctl");
 const WEB = join(ROOT, "web");
 const DATA = process.env.P2S_DATA ?? join(homedir(), "Library/Application Support/Phone2Skydive");
 const SHOTS = join(DATA, "shots");
+mkdirSync(DATA, { recursive: true, mode: 0o700 });
 mkdirSync(SHOTS, { recursive: true, mode: 0o700 });
 
+const localZh = /^zh/i.test(process.env.P2S_LANG || process.env.LC_ALL || process.env.LANG || "en");
 const argv = process.argv.slice(2);
 const flag = (name: string) => argv.includes(name);
 const option = (name: string) => {
@@ -35,7 +39,7 @@ const option = (name: string) => {
 // With neither flag only this Mac can open the page, which is enough to develop on.
 const PUBLIC_URL = option("--public-url")?.replace(/\/$/, "");
 if (flag("--lan") && PUBLIC_URL) {
-  console.error("--lan 和 --public-url 是两种连接方式，只能选一种。");
+  console.error(localZh ? "--lan 和 --public-url 是两种连接方式，只能选一种。" : "Choose either --lan or --public-url.");
   process.exit(1);
 }
 const LINK = flag("--lan") ? "lan" : PUBLIC_URL ? "relay" : "local";
@@ -48,6 +52,7 @@ const HOST = option("--host") ?? (LINK === "lan" ? "::" : "127.0.0.1"); // "::" 
 // title, though, is plain text in the local task store. So every message asks it to
 // put what it has to say there, marked as an answer or as something it needs from us.
 const REPLY = "回复：", ASK = "请求：";
+const EN_HINT = "Use the task title for a short reply prefixed with Reply: or, if you need my input, Request: followed by your question.";
 const DEFAULT_HINT = `完成后把任务标题设为「${REPLY}」加上给我的简短答复；需要我确认或补充信息时，标题写「${ASK}」加上要我做的事。`;
 
 // Changed from the phone's settings sheet or with ./p2s on the Mac; kept in config.json.
@@ -87,6 +92,7 @@ async function changeSettings(input: unknown) {
 
 // ---------- pairing ----------
 
+process.umask(0o077);
 const tokenFile = join(DATA, "token");
 function writeToken() {
   writeFileSync(tokenFile, randomBytes(24).toString("base64url"), { mode: 0o600 });
@@ -95,6 +101,7 @@ function writeToken() {
 }
 let TOKEN = !existsSync(tokenFile) || flag("--new-token") ? writeToken() : readFileSync(tokenFile, "utf8").trim();
 
+let registry = devices(join(DATA, "devices.json"), TOKEN);
 const matches = (candidate: string | null | undefined) => !!candidate && same(candidate, TOKEN);
 // Over HTTPS the cookie is "__Host-p2s": browsers refuse to let any other host, a
 // sibling subdomain included, set or overwrite a cookie with that prefix.
@@ -102,9 +109,16 @@ function cookies(req: Request) {
   return (req.headers.get("cookie") ?? "").split(";").map((part) => part.trim().split("="))
     .filter(([name]) => name === "p2s" || name === "__Host-p2s").map(([, ...value]) => value.join("="));
 }
-function authed(req: Request, url: URL) {
-  const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  return cookies(req).some(matches) || matches(bearer) || matches(url.searchParams.get("k"));
+// Local administration uses the Mac key over loopback, never a phone cookie.
+function identity(req: Request, peer: string) {
+  if (["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)
+      && !req.headers.has("x-forwarded-host") && !req.headers.has("x-forwarded-proto")
+      && matches(req.headers.get("authorization")?.replace(/^Bearer\s+/i, ""))) return "mac";
+  for (const value of cookies(req)) {
+    const id = registry.lookup(value);
+    if (id) return id;
+  }
+  return null;
 }
 // Only the relay's word is taken for what the phone actually asked for; on the local
 // network anyone could claim to be one.
@@ -125,13 +139,15 @@ function offerPairing() {
 }
 function admitted(how: string) {
   rmSync(qrFile, { force: true }); // the QR code it showed is spent
-  console.log(`一台手机完成了配对（${how}）`);
+  console.log(localZh ? `一台手机完成了配对（${how}）` : "Browser paired.");
 }
 
 // Disconnect: a new key, so every paired phone has to pair again.
 function disconnectAll() {
   TOKEN = writeToken();
+  registry = devices(join(DATA, "devices.json"), TOKEN);
   desk.close();
+  rmSync(qrFile, { force: true });
   for (const client of clients.keys()) { try { client.close(); } catch {} }
   clients.clear();
   saveSubscriptions({});
@@ -154,6 +170,7 @@ const db = new Database(join(DATA, "chat.sqlite3"));
 db.run(`CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'done', shot TEXT, note TEXT, action TEXT, ts REAL NOT NULL)`);
+const sendOnce = receipts(db);
 const COLUMNS = "id, role, text, status, shot, note, action, ts";
 const getMessage = (id: number) => db.query(`SELECT ${COLUMNS} FROM messages WHERE id=?`).get(id) as Message | null;
 function addMessage(role: Message["role"], text: string, extra: Partial<Message> = {}) {
@@ -189,6 +206,14 @@ function clearHistory() {
 // Each open page holds one stream, tagged with the id of the phone it runs on.
 const encoder = new TextEncoder();
 const clients = new Map<ReadableStreamDefaultController<Uint8Array>, string>();
+function revoke(id: string) {
+  registry.revoke(id);
+  subscribe(id, null);
+  for (const [client, owner] of clients) if (owner === id) {
+    clients.delete(client);
+    try { client.close(); } catch {}
+  }
+}
 function frame(event: string, data: unknown) {
   return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
@@ -221,7 +246,9 @@ function subscribe(device: unknown, sub: any) {
   const next = { ...subscriptions };
   delete next[device];
   if (sub) {
-    const valid = typeof sub.endpoint === "string" && sub.endpoint.startsWith("https://") && sub.endpoint.length < 1000
+    const endpoint = typeof sub.endpoint === "string" && URL.parse(sub.endpoint);
+    const valid = endpoint && endpoint.protocol === "https:" && !endpoint.port && !endpoint.username && !endpoint.password
+      && ["web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com"].includes(endpoint.hostname) && sub.endpoint.length < 1000
       && typeof sub.keys?.p256dh === "string" && typeof sub.keys?.auth === "string";
     if (!valid || Object.keys(next).length >= 20) return false;
     next[device] = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } };
@@ -232,6 +259,7 @@ function subscribe(device: unknown, sub: any) {
 async function notify(title: string, body: string) {
   const onScreen = new Set(clients.values());
   for (const [device, sub] of Object.entries(subscriptions)) {
+    if (!registry.all().some(d => d.id === device)) { subscribe(device, null); continue; }
     if (onScreen.has(device)) continue;
     const status = await push(await vapidKeys(), sub, { title, body: body.slice(0, 240) }, CONTACT).catch(() => 0);
     if (status === 404 || status === 410) subscribe(device, null);
@@ -274,26 +302,28 @@ type Turn = {
   title: string; // newest non-empty title among them
   busy: boolean; // Skydive has been seen working on this turn
   startedAt: number;
+  zh: boolean;
   stopped: boolean;
   lost?: string; // why the helper went away, while there is still hope it comes back
   timer?: ReturnType<typeof setTimeout>; // settles the turn when it fires
   wait?: number; // how long that timer was set for
 };
 let turn: Turn | null = null;
-const marked = (title: string) => title.startsWith(REPLY) || title.startsWith(ASK);
+const canonical = (title: string) => title.trim().replace(/^reply\s*[:：]\s*/i, REPLY).replace(/^request\s*[:：]\s*/i, ASK);
+const marked = (title: string) => (title.startsWith(REPLY) || title.startsWith(ASK)) && !!title.slice(REPLY.length).trim();
 
 // Skydive goes on working whatever happens to this process, so the turn in progress is
 // kept on disk too. A host that restarts mid-task takes the same reply up again.
 const turnFile = join(DATA, "turn.json");
 function keepTurn() {
   if (!turn) return rmSync(turnFile, { force: true });
-  const { id, afterTask, startedAt, stopped } = turn;
-  writeFileSync(turnFile, JSON.stringify({ id, afterTask, startedAt, stopped }), { mode: 0o600 });
+  const { id, afterTask, startedAt, stopped, zh } = turn;
+  writeFileSync(turnFile, JSON.stringify({ id, afterTask, startedAt, stopped, zh }), { mode: 0o600 });
 }
 try {
   const saved = JSON.parse(readFileSync(turnFile, "utf8"));
   if (getMessage(saved.id)?.status === "working" && Date.now() - saved.startedAt < 30 * 60_000) {
-    turn = { id: saved.id, afterTask: saved.afterTask, title: "", busy: true, startedAt: saved.startedAt, stopped: !!saved.stopped };
+    turn = { id: saved.id, afterTask: saved.afterTask, title: "", busy: true, startedAt: saved.startedAt, stopped: !!saved.stopped, zh: saved.zh ?? true };
   }
 } catch {}
 // Any other reply still marked as running belongs to a turn nobody is following.
@@ -332,7 +362,7 @@ function onWatch(event: any) {
     Object.assign(turn, { lost: undefined, timer: undefined, wait: undefined });
   }
 
-  if (event.task?.id > turn.afterTask && event.task.title) turn.title = event.task.title;
+  if (event.task?.id > turn.afterTask && event.task.title) turn.title = canonical(event.task.title);
   // A marked title is the final answer; until then a title is just a progress line.
   const note = turn.title && !marked(turn.title) ? turn.title : null;
   if (note !== getMessage(turn.id)?.note) updateMessage(turn.id, { note });
@@ -359,10 +389,11 @@ async function finishTurn() {
   // Read the store once more: the watcher only ever shows the newest task, and a turn
   // that was steered mid-way spans several.
   const tasks: any[] = (await skyctl(["tasks", "--after", String(done.afterTask), "--limit", "20"])).tasks ?? [];
-  const titles = tasks.map((t) => String(t.title ?? "")).filter(Boolean); // newest first
-  const answer = titles.find(marked);
+  const titles = tasks.map((t) => canonical(String(t.title ?? ""))).filter(Boolean); // newest first
+  const answer = titles.find(marked) ?? (marked(done.title) ? done.title : undefined);
   const title = answer ?? titles[0] ?? done.title;
-  const lost = !!done.lost && !answer; // the helper never came back, and Skydive left no answer
+  // A task closing without a title is not evidence that it succeeded.
+  const lost = (!!done.lost && !answer) || !title || (!answer && (title.startsWith(REPLY) || title.startsWith(ASK)));
   const failed = lost || tasks[0]?.reason === "failed" || tasks[0]?.state === "failed";
   let shot: string | null = null;
   if (settings.view) {
@@ -374,12 +405,12 @@ async function finishTurn() {
       try { unlinkSync(join(SHOTS, old)); } catch {}
     }
   }
-  const text = lost ? LOST : title.startsWith(REPLY) ? title.slice(REPLY.length).trim() : title;
+  const text = lost && !done.stopped ? (done.zh ? LOST : "No reply received. Check the Mac before sending again.") : title.startsWith(REPLY) ? title.slice(REPLY.length).trim() : title;
   updateMessage(done.id, { shot, text, status: done.stopped ? "stopped" : failed ? "failed" : "done", note: null });
   // Stopping was the user's own doing; everything else is news.
   if (!done.stopped) {
     const asks = text.startsWith(ASK);
-    notify(asks ? "Skydive 在等你" : "Skydive", asks ? text.slice(ASK.length).trim() : text || (failed ? "没有完成" : "完成")).catch(() => {});
+    notify(asks ? (done.zh ? "Skydive 在等你" : "Skydive needs your input") : "Phone2Skydive", asks ? text.slice(ASK.length).trim() : text || (failed ? "没有完成" : "完成")).catch(() => {});
   }
 }
 
@@ -423,7 +454,24 @@ async function watch() {
   }
 }
 
-function explain(error: string, detail?: any): string {
+function explain(error: string, detail: any, zh: boolean): string {
+  if (!zh) {
+    const messages: Record<string,string> = {
+      skydive_not_running: "Open Skydive in ChatGPT on your Mac.",
+      multiple_skydive_instances: "Keep just one copy of Skydive open.",
+      accessibility_denied: "Allow Phone2Skydive under Privacy & Security → Accessibility.",
+      composer_unavailable: "Could not open the Skydive input.",
+      draft_present: "Skydive has an unsent draft. Replace it?",
+      draft_mismatch: "Could not verify the text on your Mac. Check it before retrying.",
+      not_submitted: "Could not confirm delivery. Check the Mac before retrying.",
+      bad_text: "This message is too long or contains unsupported characters.",
+      paused: "Remote control is paused. Resume it in settings.",
+      starting: "The Mac service is starting. Try again in a moment.",
+      helper_stopped: "The Mac helper stopped. Try again in a moment.",
+      helper_missing: "The Mac helper is missing. Reinstall Phone2Skydive.",
+    };
+    return messages[error] ?? "Check Skydive on your Mac before retrying.";
+  }
   switch (error) {
     case "skydive_not_running": return "Mac 上的 Skydive 没有打开。在 ChatGPT 里启动 Skydive 后再发。";
     case "multiple_skydive_instances": return "Mac 上开了不止一个 Skydive，只留一个。";
@@ -447,20 +495,21 @@ function explain(error: string, detail?: any): string {
 // mode "retry" sends a message whose bubble is already in the thread; "replace" does
 // the same and first clears whatever draft is sitting in Skydive's composer.
 type SendMode = "new" | "retry" | "replace";
-function send(raw: string, mode: SendMode = "new") {
+function send(raw: string, mode: SendMode, zh: boolean, allowed: () => boolean) {
   return exclusive(async () => {
+    if (!allowed()) return { ok: false, error: "unpaired" };
     const text = raw.replace(/\s*\n+\s*/g, " ").trim();
     if (!text) return { ok: false, error: "bad_text" };
     if (mode === "new") addMessage("me", text);
     const blocked = settings.paused ? "paused" : !sky.online ? (sky.reason ?? "skydive_not_running") : null;
-    const hint = settings.hint ? settings.hintText || DEFAULT_HINT : "";
+    const hint = settings.hint ? settings.hintText || (zh ? DEFAULT_HINT : EN_HINT) : "";
     const typed = hint ? `${text} ${hint}` : text;
     const result = blocked ? { ok: false, error: blocked } : await skyctl(mode === "replace" ? ["send", typed, "--replace"] : ["send", typed]);
     if (!result.ok) {
-      const offer = result.error === "draft_present" ? { label: "清掉草稿并发送", text, mode: "replace" }
-        : result.error === "bad_text" ? null : { label: "重发", text, mode: "retry" };
-      addMessage("info", explain(result.error, result), { action: offer && JSON.stringify(offer) });
-      return result;
+      const offer = result.error === "draft_present" ? { label: zh ? "清掉草稿并发送" : "Replace draft and send", text, mode: "replace" }
+        : result.error === "bad_text" ? null : { label: zh ? "重发" : "Retry", text, mode: "retry" };
+      addMessage("info", explain(result.error, result, zh), { action: offer && JSON.stringify(offer) });
+      return { ok: false, error: result.error };
     }
     // The helper reports only changes. Whatever Skydive did while the message was being
     // typed has been reported already, so start from the state last seen.
@@ -468,10 +517,10 @@ function send(raw: string, mode: SendMode = "new") {
     if (turn) {
       // A message sent mid-task steers the same task: keep filling the same reply.
       clearTimeout(turn.timer);
-      Object.assign(turn, { timer: undefined, wait: undefined, busy, startedAt: Date.now() });
+      Object.assign(turn, { timer: undefined, wait: undefined, busy, zh, startedAt: Date.now() });
     } else {
       const reply = addMessage("sky", "", { status: "working" });
-      turn = { id: reply.id, afterTask: result.after_task ?? 0, title: "", busy, startedAt: Date.now(), stopped: false };
+      turn = { id: reply.id, afterTask: result.after_task ?? 0, title: "", busy, startedAt: Date.now(), stopped: false, zh };
     }
     keepTurn();
     if (!busy) settleIn(idleLimit(turn));
@@ -531,28 +580,30 @@ const server = Bun.serve({
   async fetch(req, server) {
     // Pairing decides who may talk; this decides who may even knock. In relay mode the
     // only caller is this Mac's own end of the tunnel.
-    if (!nearby(server.requestIP(req)?.address ?? "")) return new Response("Forbidden", { status: 403 });
+    const peer = server.requestIP(req)?.address ?? "";
+    if (!nearby(peer)) return new Response("Forbidden", { status: 403 });
     const url = new URL(req.url);
     const path = url.pathname;
     const post = req.method === "POST";
-    const scanned = !post && path === "/" && desk.redeemTicket(url.searchParams.get("p"));
+    const scanned = req.method === "GET" && path === "/" && desk.redeemTicket(url.searchParams.get("p"));
     if (scanned) admitted("二维码");
-    const ok = scanned || authed(req, url);
+    const owner = identity(req, peer);
+    const admin = owner === "mac";
 
     if (path === "/") {
       const html = asset("index.html")!.raw.toString("utf8")
-        .replace(/(href|src)="\/([\w.-]+\.(?:css|js|png))"/g, (_, attr, name) => `${attr}="/${name}?v=${asset(name)?.version}"`)
-        .replace("/manifest.webmanifest", ok ? `/manifest.webmanifest?k=${TOKEN}` : "/manifest.webmanifest");
+        .replace(/(href|src)="\/([\w.-]+\.(?:css|js|png))"/g, (_, attr, name) => `${attr}="/${name}?v=${asset(name)?.version}"`);
       const headers = new Headers(PAGE_HEADERS);
-      if (scanned || matches(url.searchParams.get("k"))) headers.set("Set-Cookie", cookieHeader(req, url, TOKEN, 31536000));
+      if (scanned && !owner) {
+        headers.set("Set-Cookie", cookieHeader(req, url, registry.issue(req.headers.get("user-agent") ?? ""), lifetime));
+      }
       if (!gzipped(req)) return new Response(html, { headers });
       headers.set("Content-Encoding", "gzip");
       return new Response(Bun.gzipSync(html), { headers });
     }
     if (path === "/manifest.webmanifest") {
-      // The Home Screen app keeps its own cookie jar, so its start URL carries the key.
+      // A separate Home Screen cookie jar can use the one-time numeric code.
       const manifest = JSON.parse(readFileSync(join(WEB, "manifest.webmanifest"), "utf8"));
-      if (ok) manifest.start_url = `/?k=${TOKEN}`;
       return new Response(JSON.stringify(manifest), { headers: { "Content-Type": TYPES[".webmanifest"], "Cache-Control": "no-store" } });
     }
     if (/^\/[\w.-]+\.(js|css|png|svg)$/.test(path)) {
@@ -576,14 +627,18 @@ const server = Bun.serve({
     }
     // Nothing an unpaired caller sends is read, except the code it offers to pair with.
     const pairs = post && path === "/api/pair";
-    if (!ok && !pairs) return json({ error: "unpaired" }, 401);
+    if (!owner && !pairs) return json({ error: "unpaired" }, 401);
+    if (!admin && ["/api/devices", "/api/revoke", "/api/pair-code", "/api/disconnect"].includes(path)) return json({ error: "mac_only" }, 403);
     const sent = post ? await req.json().catch(() => null) : null;
     const body = sent && typeof sent === "object" ? sent : {};
 
+    // Authorization may have changed while reading the request body.
+    if (post && !pairs && identity(req, peer) !== owner) return json({ error: "unpaired" }, 401);
     if (pairs) {
       if (!desk.redeemCode(body.code)) return json({ ok: false, error: "bad_code" }, 403);
       admitted("配对码");
-      return json({ ok: true, key: TOKEN }, 200, { "Set-Cookie": cookieHeader(req, url, TOKEN, 31536000) });
+      const secret = registry.issue(req.headers.get("user-agent") ?? "");
+      return json({ ok: true }, 200, { "Set-Cookie": cookieHeader(req, url, secret, lifetime) });
     }
 
     if (path === "/api/events") {
@@ -593,7 +648,7 @@ const server = Bun.serve({
         new ReadableStream<Uint8Array>({
           start(controller) {
             self = controller;
-            clients.set(controller, url.searchParams.get("d") ?? "");
+            clients.set(controller, owner!);
             controller.enqueue(frame("hello", { link: LINK, sky, settings: publicSettings(), messages: recent() }));
           },
           cancel() { clients.delete(self); },
@@ -605,24 +660,38 @@ const server = Bun.serve({
       const name = path.slice(7);
       const file = Bun.file(join(SHOTS, name));
       if (!/^\d+-\d+\.jpg$/.test(name) || !(await file.exists())) return new Response("Not found", { status: 404 });
-      return new Response(file, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=31536000, immutable" } });
+      return new Response(file, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, no-store" } });
     }
     if (path === "/api/messages") {
       return json({ messages: recent(Number(url.searchParams.get("before")) || undefined, 40) });
     }
     if (path === "/api/status") {
       const count = (db.query("SELECT COUNT(*) AS n FROM messages").get() as { n: number }).n;
-      return json({ link: LINK, url: base(), also: spare(), sky, settings: publicSettings(), phones: clients.size, notified: Object.keys(subscriptions).length, messages: count, working: !!turn });
+      // finishTurn may be resolving the last reply after the active turn was detached.
+      const working = !!turn || !!db.query("SELECT id FROM messages WHERE status='working' ORDER BY id DESC LIMIT 1").get();
+      return json({ link: LINK, url: base(), also: spare(), sky, settings: publicSettings(), phones: clients.size, notified: Object.keys(subscriptions).length, messages: count, working });
     }
+    if (path === "/api/devices") return json({ devices: registry.all().map(d => ({ ...d, online: [...clients.values()].includes(d.id) })) });
     if (path === "/api/push-key") return json({ key: (await vapidKeys()).publicKey });
     if (post) {
-      if (path === "/api/send") {
-        if (typeof body.text !== "string" || body.text.length > 1500) return json({ ok: false, error: "bad_text" }, 400);
-        return json(await send(body.text, ["retry", "replace"].includes(body.mode) ? body.mode : "new"));
+      if (path === "/api/logout" && !admin) {
+        revoke(owner!);
+        return json({ ok: true }, 200, { "Set-Cookie": cookieHeader(req, url, "", 0) });
       }
-      if (path === "/api/push") return json({ ok: subscribe(body.device, body.subscription) });
+      if (path === "/api/revoke") {
+        if (!registry.all().some(d => d.id === body.id)) return json({ ok: false }, 404);
+        revoke(body.id);
+        return json({ ok: true });
+      }
+      if (path === "/api/send") {
+        if (typeof body.text !== "string" || !body.text.trim() || body.text.length > 1500) return json({ ok: false, error: "bad_text" }, 400);
+        const job = () => send(body.text, ["retry", "replace"].includes(body.mode) ? body.mode : "new", body.lang === "zh", () => identity(req, peer) === owner);
+        return json(await (body.id === undefined ? job() : sendOnce(body.id, job)));
+      }
+      if (path === "/api/push") return json({ ok: LINK === "relay" && !admin && subscribe(owner, body.subscription) });
       if (path === "/api/stop") return json(await stop());
-      if (path === "/api/press") return json(await exclusive(() => skyctl(["press", String(body.name)])));
+      if (path === "/api/press") return json(await exclusive(() => settings.paused || identity(req, peer) !== owner
+        ? { ok: false, error: "paused" } : skyctl(["press", String(body.name)])));
       if (path === "/api/settings") return json({ ok: true, settings: await changeSettings(body) });
       if (path === "/api/clear") return (clearHistory(), json({ ok: true }));
       if (path === "/api/pair-code") return json({ ok: true, link: LINK, also: spare(), ...offerPairing() });
@@ -645,15 +714,16 @@ const at = (host: string) => `http://${host.includes(":") ? `[${host}]` : host}:
 const base = () => PUBLIC_URL ?? at(LINK === "lan" ? mdns ?? addresses()[0] ?? "127.0.0.1" : HOST);
 const spare = () => (LINK === "lan" && mdns ? addresses().map(at) : []);
 
-console.log(`Phone2Skydive  ${base()}  ${{ lan: "同一 Wi-Fi 直连", relay: "经服务器中转", local: "仅本机" }[LINK]}`);
-for (const url of spare()) console.log(`备用地址      ${url}`);
-console.log("配对          ./p2s pair");
-if (LINK === "local") console.log("当前只有这台 Mac 自己能访问。--lan：同一 Wi-Fi 下的手机直连；--public-url URL：经你的服务器中转。");
+const modes = localZh ? {lan:"同一 Wi-Fi 直连",relay:"经服务器中转",local:"仅本机"} : {lan:"Same Wi-Fi",relay:"HTTPS relay",local:"Mac only"};
+console.log(`Phone2Skydive  ${base()}  ${modes[LINK]}`);
+for (const url of spare()) console.log(localZh ? "备用地址" : "Fallback", url);
+console.log(localZh ? "配对" : "Pair", "./p2s pair");
+if (LINK === "local") console.log(localZh ? "手机连接需要 --lan 或 --public-url。" : "For a phone, use --lan or --public-url.");
 
 if (flag("--pair") && existsSync(SKYCTL)) {
   const { code, url } = offerPairing();
   if ((await skyctl(["qr", url, qrFile])).ok && process.stdout.isTTY) Bun.spawn(["open", qrFile]);
-  console.log(`配对码        ${code}（5 分钟内有效）`);
+  console.log(localZh ? `配对码        ${code}（5 分钟内有效）` : `Pairing code: ${code} (5 minutes)`);
 }
 keepAwake();
 watch();

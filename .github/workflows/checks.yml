@@ -1,0 +1,26 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - name: Test host and install scripts
+        run: bun test host/
+      - name: Check Swift and JavaScript
+        run: |
+          for source in mac/*/main.swift; do swiftc -typecheck -swift-version 5 "$source"; done
+          for script in web/*.js site/*.js; do node --check "$script"; done
+          for script in p2s run.sh scripts/*.sh; do zsh -n "$script"; done
+      - name: Check the diagrams
+        run: |
+          bun tools/draw-docs.ts
+          git diff --exit-code -- docs

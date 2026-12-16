@@ -1,6 +1,6 @@
 // Shows the notification the Mac sends when a task ends while the app is off screen.
 self.addEventListener("push", (event) => {
-  const { title = "Skydive", body = "" } = event.data?.json() ?? {};
+  const { title = "Phone2Skydive", body = "" } = event.data?.json() ?? {};
   event.waitUntil(self.registration.showNotification(title, { body, icon: "/icon-180.png" }));
 });
 self.addEventListener("notificationclick", (event) => {

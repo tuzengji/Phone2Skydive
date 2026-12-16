@@ -52,7 +52,7 @@ export async function authorization(vapid: Vapid, endpoint: string, contact: str
 // has unsubscribed and the subscription should be forgotten.
 export async function push(vapid: Vapid, sub: Subscription, message: unknown, contact: string) {
   const response = await fetch(sub.endpoint, {
-    method: "POST",
+    method: "POST", redirect: "error",
     headers: {
       TTL: "3600", Urgency: "high", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
       Authorization: await authorization(vapid, sub.endpoint, contact),

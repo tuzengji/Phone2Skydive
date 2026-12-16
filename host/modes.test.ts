@@ -18,7 +18,7 @@ async function converse(host: Host, origin: string, headers: Record<string, stri
   const stream = await follow(`${origin}/api/events?d=test-phone-1`, me);
   expect(stream.status).toBe(200);
   expect((await stream.until("hello")).link).toBe(link);
-  const sent = await fetch(`${origin}/api/send`, { method: "POST", headers: me, body: JSON.stringify({ text: "你好" }) });
+  const sent = await fetch(`${origin}/api/send`, { method: "POST", headers: me, body: JSON.stringify({ text: "你好", lang: "zh" }) });
   expect(await sent.json()).toEqual({ ok: true });
   expect((await stream.until("message", (m) => m.role === "me")).text).toBe("你好");
   await stream.until("message", (m) => m.role === "sky" && m.status === "working");
@@ -90,8 +90,11 @@ describe("same Wi-Fi mode (--lan)", () => {
     expect(offer.url).not.toContain(host.token());
 
     const first = await fetch(origin + new URL(offer.url).search);
-    expect(cookie(first)).toBe(`p2s=${host.token()}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`);
-    expect(await first.text()).toContain(`/manifest.webmanifest?k=${host.token()}`); // what the Home Screen app will start from
+    expect(cookie(first)).toMatch(/^p2s=[\w-]{43}; Path=\/; Max-Age=31536000; HttpOnly; SameSite=Strict$/);
+    expect(cookie(first)).not.toContain(host.token());
+    expect(await first.text()).not.toContain("?k=");
+    const manifest = await fetch(`${origin}/manifest.webmanifest`, {headers: {Cookie: session(first)}});
+    expect((await manifest.json()).start_url).toBe("/");
     expect((await fetch(`${origin}/api/messages`, { headers: { Cookie: session(first) } })).status).toBe(200);
 
     const again = await fetch(origin + new URL(offer.url).search);
@@ -103,8 +106,9 @@ describe("same Wi-Fi mode (--lan)", () => {
     const pair = (code: unknown) => fetch(`${host.local}/api/pair`, { method: "POST", body: JSON.stringify({ code }) });
     const { code } = await host.mac("/api/pair-code", {});
     const good = await pair(code);
-    expect(await good.json()).toEqual({ ok: true, key: host.token() });
-    expect(cookie(good)).toStartWith(`p2s=${host.token()};`);
+    expect(await good.json()).toEqual({ ok: true });
+    expect(cookie(good)).toStartWith("p2s=");
+    expect(cookie(good)).not.toContain(host.token());
     expect((await pair(code)).status).toBe(403);
 
     const next = (await host.mac("/api/pair-code", {})).code;
@@ -119,9 +123,11 @@ describe("same Wi-Fi mode (--lan)", () => {
 
   test("takes nobody's word for HTTPS or for the address used", async () => {
     const forged = { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "evil.example" };
-    expect(cookie(await fetch(`${host.local}/?k=${host.token()}`, { headers: forged }))).toStartWith("p2s=");
+    expect(cookie(await fetch(`${host.local}/?k=${host.token()}`, { headers: forged }))).toBe("");
+    const pair = await host.mac("/api/pair-code", {});
+    const authCookie = session(await fetch(host.local + new URL(pair.url).search));
     const post = (headers: Record<string, string>) =>
-      fetch(`${host.local}/api/settings`, { method: "POST", headers: { Authorization: `Bearer ${host.token()}`, ...headers }, body: "{}" }).then((r) => r.status);
+      fetch(`${host.local}/api/settings`, { method: "POST", headers: { Cookie: authCookie, ...headers }, body: "{}" }).then((r) => r.status);
     expect(await post({ Origin: host.local })).toBe(200);
     expect(await post({ Origin: "http://evil.example" })).toBe(403);
     expect(await post({ Origin: "http://evil.example", ...forged })).toBe(403);
@@ -130,12 +136,12 @@ describe("same Wi-Fi mode (--lan)", () => {
 
   test("./p2s reports the mode and draws a QR code that holds a ticket", async () => {
     const status = host.cli("status");
-    expect(status).toContain("连接方式      同一 Wi-Fi 直连");
-    if (LAN_IP && localName()) expect(status).toContain(`备用地址      ${lan}`);
+    expect(status).toContain("Same Wi-Fi");
+    if (LAN_IP && localName()) expect(status).toContain(`Fallback      ${lan}`);
 
     const out = host.cli("pair");
-    expect(out).toMatch(/输入配对码 \d{6}。/);
-    expect(out).toContain("手机要和这台 Mac 连着同一个 Wi-Fi。");
+    expect(out).toMatch(/Pairing code: \d{6}/);
+    expect(out).toContain("same Wi-Fi");
     expect(out).not.toContain(host.token());
     const drawn = readFileSync(join(host.data, "pair.png"), "utf8"); // the fake helper writes the text it was given
     expect(drawn).toMatch(/^http:\/\/[^/]+\/\?p=[\w-]{22}$/);
@@ -145,9 +151,11 @@ describe("same Wi-Fi mode (--lan)", () => {
   });
 
   test("disconnecting locks every paired phone out", async () => {
-    const before = host.token(), headers = { Cookie: `p2s=${before}` };
+    const before = host.token(), { url } = await host.mac("/api/pair-code", {});
+    const headers = { Cookie: session(await fetch(host.local + new URL(url).search)) };
     expect((await fetch(`${host.local}/api/messages`, { headers })).status).toBe(200);
-    expect((await fetch(`${host.local}/api/disconnect`, { method: "POST", headers })).status).toBe(200);
+    expect((await fetch(`${host.local}/api/disconnect`, { method: "POST", headers })).status).toBe(403);
+    expect(await host.mac("/api/disconnect", {})).toEqual({ ok: true });
     expect(host.token()).not.toBe(before);
     expect((await fetch(`${host.local}/api/messages`, { headers })).status).toBe(401);
     expect((await fetch(`${host.local}/?k=${before}`)).headers.get("set-cookie")).toBeNull();
@@ -173,7 +181,7 @@ describe("relay mode (--public-url)", () => {
     expect(offer.url).not.toContain(host.token());
     expect(offer.also).toEqual([]);
     const page = await fetch(host.local + new URL(offer.url).search, { headers: relay });
-    expect(cookie(page)).toBe(`__Host-p2s=${host.token()}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict; Secure`);
+    expect(cookie(page)).toMatch(/^__Host-p2s=[\w-]{43}; Path=\/; Max-Age=31536000; HttpOnly; SameSite=Strict; Secure$/);
     expect((await fetch(`${host.local}/api/messages`, { headers: { ...relay, Cookie: session(page) } })).status).toBe(200);
     expect(cookie(await fetch(host.local + new URL(offer.url).search, { headers: relay }))).toBe("");
   });
@@ -185,8 +193,10 @@ describe("relay mode (--public-url)", () => {
   });
 
   test("judges where a post comes from by the address the phone used", async () => {
+    const pair = await host.mac("/api/pair-code", {});
+    const authCookie = session(await fetch(host.local + new URL(pair.url).search, {headers:relay}));
     const post = (origin: string) =>
-      fetch(`${host.local}/api/settings`, { method: "POST", headers: { ...relay, Authorization: `Bearer ${host.token()}`, Origin: origin }, body: "{}" }).then((r) => r.status);
+      fetch(`${host.local}/api/settings`, { method: "POST", headers: { ...relay, Cookie: authCookie, Origin: origin }, body: "{}" }).then((r) => r.status);
     expect(await post(PUBLIC)).toBe(200);
     expect(await post("https://evil.example")).toBe(403);
     expect(await post(host.local)).toBe(403);
@@ -198,10 +208,10 @@ describe("relay mode (--public-url)", () => {
 
   test("./p2s reports the mode and the public address", async () => {
     const status = host.cli("status");
-    expect(status).toContain("连接方式      经服务器中转");
-    expect(status).toContain(`地址          ${PUBLIC}`);
-    expect(status).not.toContain("备用地址");
-    expect(host.cli("pair")).not.toContain("同一个 Wi-Fi");
+    expect(status).toContain("HTTPS relay");
+    expect(status).toContain(`Address       ${PUBLIC}`);
+    expect(status).not.toContain("Fallback");
+    expect(host.cli("pair")).not.toContain("same Wi-Fi");
     expect(readFileSync(join(host.data, "pair.png"), "utf8")).toStartWith(`${PUBLIC}/?p=`);
   });
 
@@ -219,7 +229,7 @@ describe("choosing a mode", () => {
       env: { ...process.env, P2S_DATA: mkdtempSync(join(tmpdir(), "p2s-test-")) }, stdout: "pipe", stderr: "pipe",
     });
     expect(await proc.exited).toBe(1);
-    expect(await new Response(proc.stderr).text()).toContain("只能选一种");
+    expect(await new Response(proc.stderr).text()).toMatch(/Choose either|只能选一种/);
   });
 
   test("with neither flag only this Mac can open the page, and ./p2s pair says so", async () => {
