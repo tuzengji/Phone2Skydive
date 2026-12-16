@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 388" role="img" aria-labelledby="title">
+  <title id="title">Two ways to connect. Same Wi-Fi, direct: the iPhone reaches the Mac over the Wi-Fi they share, by plain HTTP, with no server. Through your server: the iPhone reaches your server by HTTPS, and the server reaches the Mac down an SSH tunnel, from any network.</title>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif; }
+    .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    .air { fill: #EEF1FB; }
+    .ink { fill: #0A1E3C; } .haze { fill: #66708C; }
+    .card { fill: #FFFFFF; }
+    .line { stroke: #0A1E3C; fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .dot { fill: #0A1E3C; }
+    .path { stroke: #3D9FF7; fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: .1 9; }
+    .head { fill: #3D9FF7; }
+    .wifi path { stroke: #3D9FF7; fill: none; stroke-width: 3; stroke-linecap: round; } .wifi circle { fill: #3D9FF7; }
+    @media (prefers-color-scheme: dark) {
+      .air { fill: #0A0F1F; }
+      .ink { fill: #EEF2FF; } .haze { fill: #8C95B2; }
+      .card { fill: #151B31; }
+      .line { stroke: #EEF2FF; }
+      .dot { fill: #EEF2FF; }
+    }
+  </style>
+  <defs>
+    <radialGradient id="cloud-fill" gradientUnits="userSpaceOnUse" cx="100" cy="102" r="92">
+      <stop offset="0" stop-color="#2B6BEB"/><stop offset=".42" stop-color="#3D9FF7"/>
+      <stop offset=".78" stop-color="#8EDDFC"/><stop offset="1" stop-color="#DDF6FF"/>
+    </radialGradient>
+    <radialGradient id="cloud-core" gradientUnits="userSpaceOnUse" cx="114" cy="130" r="44">
+      <stop offset="0" stop-color="#5A4BEA" stop-opacity=".8"/><stop offset="1" stop-color="#5A4BEA" stop-opacity="0"/>
+    </radialGradient>
+    <symbol id="cloud" viewBox="0 0 200 200">
+      <g fill="url(#cloud-fill)">
+        <circle cx="100" cy="100" r="50"/><circle cx="100" cy="56" r="33"/><circle cx="134.4" cy="72.6" r="33"/>
+        <circle cx="142.9" cy="109.8" r="33"/><circle cx="119.1" cy="139.6" r="33"/><circle cx="80.9" cy="139.6" r="33"/>
+        <circle cx="57.1" cy="109.8" r="33"/><circle cx="65.6" cy="72.6" r="33"/>
+      </g>
+      <circle cx="114" cy="130" r="44" fill="url(#cloud-core)"/>
+      <path d="M80 77 131 96 98 132Z" fill="#0A2540" stroke="#0A2540" stroke-width="11" stroke-linejoin="round"/>
+    </symbol>
+    <filter id="lift" x="-10%" y="-30%" width="120%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1E46AA" flood-opacity=".16"/></filter>
+  </defs>
+
+  <rect class="air" width="960" height="388" rx="28"/>
+  <!-- The same three stops in both lanes; the second lane has a server where the first has only air. -->
+  <rect class="card" x="24" y="24" width="912" height="158" rx="22" filter="url(#lift)"/>
+  <text x="52" y="65"><tspan class="ink" font-size="19" font-weight="650">Same Wi-Fi, direct</tspan><tspan class="haze" font-size="15" dx="14">no server needed</tspan></text>
+  <text class="haze mono" x="908" y="64" font-size="13.500" text-anchor="end">./p2s install --lan</text>
+  <path class="path" d="M190 116H736"/><path class="head" d="M180 116l12-6.500v13zM746 116l-12-6.500v13z"/><text class="ink" x="302" y="103" font-size="14" font-weight="600" text-anchor="middle">HTTP</text><circle class="card" cx="463" cy="116" r="31"/><g class="wifi"><path d="M454.500 117.5a12 12 0 0 1 17 0M448.900 111.9a20 20 0 0 1 28.200 0M443.200 106.2a28 28 0 0 1 39.600 0"/><circle cx="463" cy="126" r="2.600"/></g><text class="haze" x="463" y="165" font-size="14.500" text-anchor="middle">the same Wi-Fi</text>
+  <rect class="line" x="132" y="88" width="34" height="56" rx="8.500"/>
+  <rect class="line" x="771" y="90" width="58" height="38" rx="5"/><path class="line" d="M760 137h80"/><use href="#cloud" x="785" y="94" width="30" height="30"/>
+  <text class="haze" x="149" y="165" font-size="14.500" text-anchor="middle">iPhone</text>
+  <text class="haze" x="800" y="165" font-size="14.500" text-anchor="middle">Mac</text>
+
+  <rect class="card" x="24" y="206" width="912" height="158" rx="22" filter="url(#lift)"/>
+  <text x="52" y="247"><tspan class="ink" font-size="19" font-weight="650">Through your server</tspan><tspan class="haze" font-size="15" dx="14">works from any network</tspan></text>
+  <text class="haze mono" x="908" y="246" font-size="13.500" text-anchor="end">./p2s install --public-url https://…</text>
+  <path class="path" d="M190 298H415"/><path class="head" d="M180 298l12-6.500v13zM425 298l-12-6.500v13z"/><text class="ink" x="302.5" y="285" font-size="14" font-weight="600" text-anchor="middle">HTTPS</text><path class="path" d="M511 298H736"/><path class="head" d="M501 298l12-6.500v13zM746 298l-12-6.500v13z"/><text class="ink" x="623.5" y="285" font-size="14" font-weight="600" text-anchor="middle">SSH tunnel</text><rect class="line" x="437" y="273" width="52" height="22" rx="5.500"/><rect class="line" x="437" y="301" width="52" height="22" rx="5.500"/><circle class="dot" cx="448" cy="284" r="2.600"/><circle class="dot" cx="448" cy="312" r="2.600"/><text class="haze" x="463" y="347" font-size="14.500" text-anchor="middle">your server</text>
+  <rect class="line" x="132" y="270" width="34" height="56" rx="8.500"/>
+  <rect class="line" x="771" y="272" width="58" height="38" rx="5"/><path class="line" d="M760 319h80"/><use href="#cloud" x="785" y="276" width="30" height="30"/>
+  <text class="haze" x="149" y="347" font-size="14.500" text-anchor="middle">iPhone</text>
+  <text class="haze" x="800" y="347" font-size="14.500" text-anchor="middle">Mac</text>
+</svg>
